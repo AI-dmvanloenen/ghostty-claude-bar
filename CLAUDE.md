@@ -56,7 +56,7 @@ SwiftPM, two targets:
 | `Models.swift` | `TabRow` (one display row) + `SessionState` enum (working/needsReply/idle/safeToClose/other; case order = sort order). |
 | `Session.swift` | `Session` (parsed `~/.claude/sessions/<pid>.json`) + `GhosttyTab`. |
 | `Paths.swift` | `~/.claude` locations; `encodeCwd` (maps `/ _ space & .` → `-` — the `.` is ESSENTIAL or dotted cwds break); `collapseHome`/`expandHome`. |
-| `SessionStore.swift` | Loads live (PID-filtered) sessions; skips `IgnoredPIDs`; sweeps orphan `.state` sidecars. |
+| `SessionStore.swift` | Loads live (PID-filtered) sessions; skips `IgnoredPIDs`; **skips `kind:"bg"`** (daemon background jobs — see below); sweeps orphan `.state` sidecars. `parse(pid:json:)` is the testable per-file seam. |
 | `Shell.swift` | Tiny process runner with a polling **timeout watchdog** (so a hung osascript/claude can't freeze refreshes). |
 | `GhosttyClient.swift` | All Ghostty AppleScript: `tabs()` (enumerate, with one-frame keep-last-good anti-flicker), `focus`, `sendText` (input text + `send key "enter"`), `newSession` (surface configuration). |
 | `TextAnalysis.swift` | title keyword extraction, message flattening, glyph stripping. |
@@ -75,7 +75,7 @@ SwiftPM, two targets:
 | `main.swift` | entry: handles hook/util flags, registers fonts, sets `.accessory`, runs. |
 | `AppDelegate.swift` | wires monitor + status item + window controllers; sets app icon. |
 | `SessionMonitor.swift` | `ObservableObject` single source of truth. Owns FSEvents + timer, coalesces refreshes, fires notifications on transitions, drives JudgeService. |
-| `StatusItemController.swift` | `NSStatusItem` + menu (fresh-on-open, cache-rendered). |
+| `StatusItemController.swift` | `NSStatusItem` + menu (fresh-on-open, cache-rendered). Also owns `StatusBadgeView` — the Dropbox-style red count badge (see UI notes). |
 | `IconRenderer.swift` | menu-bar glyph + (legacy) dot images; `NSColor(hex:)`. |
 | `ReportView.swift` | the SwiftUI report window (header, status strip, rows, actions, motion). |
 | `ReportWindowController.swift` / `SettingsWindowController.swift` | host SwiftUI in dark `NSWindow`s; wire the action closures. |
@@ -105,6 +105,7 @@ The original Python skill's notes are **partly outdated**. Current truth:
 
 - **Full native Swift app**, not a Claude Code plugin — accepted separate distribution (Homebrew/Sparkle, Apple Dev account for notarization). Going native killed the SwiftBar-era bug class (menu vibrancy desaturating colors, `sfconfig`, focus-stealing `open -g`, the HTTP focus server).
 - **SESSION-CENTRIC** rows (the original Python tool was deliberately *tab-centric* — this diverges). One row per live session; status/cwd/tokens always come from the session, so a bad window match can't corrupt status. Windows with no live session are NOT shown (this killed the "ghost row" class). The window is matched best-effort for **title label + focus/close/rename target only**.
+- **`kind:"bg"` sessions are filtered out** (`SessionStore.parse`). Current Claude Code (2.1.x) runs a **daemon + background-task model**: `claude daemon run`, `--bg-spare` workers, and `--fork-session` background jobs each write a `~/.claude/sessions/<pid>.json` with `"kind":"bg"` and a live PID — but they are NOT Ghostty tabs. Before the filter they matched no window and fell back to the cwd basename, producing phantom rows (e.g. two stray "AdvanceInsight" rows for 5 tabs — observed 2026-05-30). `interactive` and `shell` (a tab running a shell command) are kept; missing `kind` (older sessions) is kept. NB: extra rows can still legitimately appear if interactive `claude` PIDs survive a closed tab under the daemon model, or live in other Ghostty windows — those processes really are alive.
 - **`busy` always wins** in `Recommender`. Background agents / a running workflow keep a session `busy` while its session-file `updatedAt` goes stale; a Notification `WAITING` (noisy: session-limit warnings etc.) must NOT override that. Needs-reply only applies when not busy.
 - **IDF-weighted matching** + a process-of-elimination pairing round so every session gets a window. Residual limit: two same-cwd, same-topic sessions can swap *titles* (status stays correct).
 - **Model-judged done/waiting** via Haiku through the `claude` CLI (no API key; uses existing auth). Instant heuristic first, refined a few seconds later.
@@ -125,6 +126,8 @@ Event-driven, near-zero idle cost:
 
 "Mission control" dark aesthetic. **Martian Mono** (display: title + section labels) + **IBM Plex Mono** (telemetry/body), registered at launch by `FontLoader` from `Bundle.module`. `Theme` is the single source for color/type/spacing. `AmbientBackground` glow tracks the most urgent state. Working rows are visually dominant + get a pulsing dot (`StatusDot`) and a shimmer on the accent edge; rows animate on reorder. **Cost display was removed** (summing tokens at API rates wildly overstated real spend vs the subscription) — token counts kept.
 
+**Menu-bar icon** (`IconRenderer.statusBarImage` + `StatusBadgeView`): the glyph is `terminal` (the `>_` prompt) — the most on-identity mark for a Claude-Code-in-Ghostty tool, and distinctive among system icons. It stays a **template** image (auto-adapts to light/dark menu bars, inverts on click) and **fills solid** (`terminal.fill`) on needs-reply — same silhouette, no layout jump, but visually loud, so it pops exactly when it needs you. Fill (not color) because a template image can't carry color anyway, and outline→fill is the native inactive→active convention. **An explicit `SymbolConfiguration(pointSize: 16)` is mandatory** — without it the symbol renders at its tiny default size and looks dwarfed next to the ~22–24pt system icons (this was the original "doesn't align" bug). The session count is a **Dropbox-style red badge** (`StatusBadgeView`, `0xFF3B30`) pinned to the button's top-right corner — NOT the old plain `" 5"` title. It's a separate subview (not baked into the button image) so the glyph stays a template; circle for one digit, pill for more (`99+` cap), hidden at 0, and `hitTest` returns nil so clicks fall through to open the menu. Earlier dead-ends rejected: `macwindow` (generic), `macwindow.badge.plus` for needs-reply (reads as "add a window"), a custom hand-drawn glyph (no gain over stock `terminal`, fiddly template knockout).
+
 ## Dev-binary vs bundle gotchas
 
 - **`Bundle.module`** works when running the built binary from `.build/.../debug/` (SwiftPM copies the resource bundle next to it). Fonts load fine in dev.
@@ -135,15 +138,17 @@ Event-driven, near-zero idle cost:
 ## Known issues — deferred (from the 2026-05-30 max code review)
 
 Full plan in `docs/code-review-2026-05-30.md`. Fixes were **deferred, not
-rejected** — address before P5 / public release. Two **P0 (harmful)**:
+rejected** — address before P5 / public release.
 
-1. **Matcher Round 3 can send `/close` & `/rename` to the WRONG window.** The
-   process-of-elimination pairing (`Matcher.swift`, round 3) binds an arbitrary
-   leftover session↔window with no guard; that `terminalID` drives the
-   destructive actions. Two unkeyable sessions ⇒ a `/close` can hit a *different*
-   live session (silent, irreversible). **Fix:** carry an `isGuessed` flag on
-   `TabRow` for Round-3 binds; keep Focus, but gate `onClose`/`onFixName` to
-   confident matches only.
+1. ✅ **FIXED (on `docs/code-review-2026-05-30`, PR #1) — Matcher Round 3 sending
+   `/close` & `/rename` to the WRONG window.** The process-of-elimination pairing
+   (`Matcher.swift`, round 3) bound an arbitrary leftover session↔window with no
+   guard; that `terminalID` drove the destructive actions, so two unkeyable
+   sessions could hit a *different* live session (silent, irreversible). Fix
+   shipped: `TabRow.isGuessed` flags round-3 binds (threaded
+   `Matcher.pairLeftovers` → `Collector`); `ReportView` keeps **Focus** for
+   guessed rows but hides **close + fix-name** (unit-tested, `eliminationGuessed`).
+   Still open: **P0 #2** below.
 2. **`ClaudeCLI.exec` has no timeout and never drains stderr** → the judge /
    name-suggester task can hang forever on a stuck/chatty `claude -p` (and pins
    its PID in `IgnoredPIDs`). **Fix:** make `Shell` public + add `env:`, route

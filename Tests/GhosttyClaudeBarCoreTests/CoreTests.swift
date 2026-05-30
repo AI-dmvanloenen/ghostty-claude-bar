@@ -113,6 +113,23 @@ func busyAlwaysWins() {
     #expect(Recommender.recommend(session: s, lastText: nil, now: now).state == .working)
 }
 
+@Test("SessionStore drops kind:bg background jobs, keeps interactive/shell/missing")
+func skipsBackgroundSessions() {
+    func json(_ kind: String?) -> [String: Any] {
+        var d: [String: Any] = ["sessionId": "s", "cwd": "/Users/d/GitHub/AdvanceInsight",
+                                 "status": "busy", "startedAt": 1, "updatedAt": 2]
+        if let kind { d["kind"] = kind }
+        return d
+    }
+    // bg = daemon worker / forked job → never a tab.
+    #expect(SessionStore.parse(pid: 7139, json: json("bg")) == nil)
+    // real tabs are kept, kind preserved.
+    #expect(SessionStore.parse(pid: 1, json: json("interactive"))?.kind == "interactive")
+    #expect(SessionStore.parse(pid: 2, json: json("shell"))?.kind == "shell")
+    // older sessions without the field are still shown.
+    #expect(SessionStore.parse(pid: 3, json: json(nil))?.sessionId == "s")
+}
+
 @Test("a WAITING verdict applies only when NOT busy")
 func waitingWhenIdle() {
     let sid = "gcb-unittest-idle-\(getpid())"
