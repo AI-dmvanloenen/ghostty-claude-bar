@@ -9,12 +9,22 @@ import GhosttyClaudeBarCore
 /// `circle.fill` rendered with a palette color shows full-strength.
 @MainActor
 struct IconRenderer {
-    /// Status-bar template glyph. Shape (not color) signals "needs reply",
-    /// per the native menu-bar convention.
+    /// Status-bar template glyph. The `terminal` prompt (`>_`) is the most
+    /// on-identity mark for a Claude-Code-in-Ghostty tool. It stays a calm
+    /// outline normally and *fills solid* on needs-reply — same silhouette
+    /// (no layout jump), but the filled variant is visually loud, so the icon
+    /// pops exactly when it needs you. Fill (not color) keeps it monochrome —
+    /// a template image can't carry color anyway, and outline→fill is the
+    /// native "inactive→active" convention that adapts to light/dark/tint.
+    ///
+    /// The explicit `pointSize` matters: without a `SymbolConfiguration` the
+    /// symbol renders at its tiny default size and looks dwarfed next to the
+    /// ~22–24pt system icons. 16pt matches their optical weight.
     func statusBarImage(needsReply: Bool) -> NSImage {
-        let name = needsReply ? "macwindow.badge.plus" : "macwindow"
-        let image = NSImage(systemSymbolName: name,
-                            accessibilityDescription: "Claude Code sessions")
+        let name = needsReply ? "terminal.fill" : "terminal"
+        let config = NSImage.SymbolConfiguration(pointSize: 16, weight: .regular)
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: "Claude Code sessions")?
+            .withSymbolConfiguration(config)
             ?? NSImage()
         image.isTemplate = true
         return image
