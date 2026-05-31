@@ -30,6 +30,26 @@ if CommandLine.arguments.contains("--fonts") {
     exit(0)
 }
 
+// Packaging: write a full `.iconset` directory (consumed by `iconutil` in
+// scripts/package-app.sh to build AppIcon.icns) and exit. Reuses the live icon
+// art so the bundled .icns can never drift from what the app draws at runtime.
+if let i = CommandLine.arguments.firstIndex(of: "--export-iconset") {
+    let dir = CommandLine.arguments.indices.contains(i + 1)
+        ? CommandLine.arguments[i + 1]
+        : "GhosttyClaudeBar.iconset"
+    // Top-level main runs on the main thread; AppIcon is @MainActor.
+    MainActor.assumeIsolated {
+        do {
+            try AppIcon.exportIconset(to: dir)
+            print("Wrote iconset → \(dir)")
+        } catch {
+            FileHandle.standardError.write(Data("export-iconset failed: \(error)\n".utf8))
+            exit(1)
+        }
+    }
+    exit(0)
+}
+
 // Debug path: print the collected rows and exit (no GUI). Handy for verifying
 // the data layer against the real ~/.claude without launching the menu bar.
 if CommandLine.arguments.contains("--print") {

@@ -132,8 +132,17 @@ Event-driven, near-zero idle cost:
 
 - **`Bundle.module`** works when running the built binary from `.build/.../debug/` (SwiftPM copies the resource bundle next to it). Fonts load fine in dev.
 - **`UNUserNotificationCenter` needs a bundle identifier** (would crash a bare binary) → `Notifier` uses `osascript display notification` for now. Switch to `UserNotifications` once packaged (P5).
-- **App icon**: dev binary has no `.icns` → macOS shows a generic "EXEC" placeholder. `AppIcon` draws one and sets `NSApp.applicationIconImage` at launch.
+- **App icon**: a bare `swift run` binary has no `.icns` → macOS shows a generic "EXEC" placeholder. Two mitigations: (a) in dev, `AppIcon` draws one at runtime and sets `NSApp.applicationIconImage` at launch — but that only repaints the live Dock/Cmd-Tab icon *after* launch, so on-disk surfaces (Finder, first launch frame) still show EXEC; (b) the **packaged `.app`** carries a real `AppIcon.icns` in its `Info.plist`, so LaunchServices itself has the icon and EXEC never appears. See "Packaging" below.
 - **Cmd-Tab**: `.accessory` apps are excluded. `WindowActivation` flips to `.regular` while a window is open (Dock icon + Cmd-Tab) and back when it closes.
+
+## Packaging (`scripts/package-app.sh`)
+
+Wraps the SwiftPM binary into `dist/GhosttyClaudeBar.app` (gitignored). `--install` also copies to `/Applications` and re-points the Claude Code hooks at the installed binary (via `--install-hooks`, which reads `Bundle.main.executablePath`). Key facts:
+
+- **The `.icns` is generated from the app's own runtime icon art** — `AppIcon.exportIconset(to:)` (invoked by the `--export-iconset <dir>` flag) renders every size `iconutil` needs into a `.iconset`, then the script runs `iconutil -c icns`. No separate art file to drift; the icon is defined once in `AppIcon.draw(size:)`. `pngData(pixels:)` draws into a fixed-size `NSBitmapImageRep` (not `lockFocus`, which would render at the display's backing scale) for deterministic pixel sizes.
+- **The SwiftPM resource bundle (`GhosttyClaudeBar_GhosttyClaudeBar.bundle`, the fonts) must sit at the `.app` ROOT, not `Contents/Resources`** — the generated `Bundle.module` accessor resolves it via `Bundle.main.bundleURL` (= the `.app` dir itself). Verified: `--fonts` lists both families from the packaged binary.
+- **The outer `.app` is NOT `codesign`-sealed** — that root-level resource bundle is exactly what codesign rejects as "unsealed contents present in the bundle root". The Apple-Silicon linker already ad-hoc-signs the Mach-O at build time (preserved by the copy), which is enough to run and carries a code identity. A sealed/notarized bundle needs an Apple Dev account (still P5-future). Locally built ⇒ no quarantine flag ⇒ launches on double-click without a Gatekeeper prompt.
+- `Info.plist` sets `LSUIElement` (menu-bar agent), a stable `CFBundleIdentifier` (`io.github.ai-dmvanloenen.ghostty-claude-bar` — needed later for `UserNotifications`/TCC), `CFBundleIconFile=AppIcon`, min system 14.0. `setActivationPolicy(.accessory)` at runtime + `WindowActivation` still drive the Dock-icon-when-window-open behavior on top of `LSUIElement`.
 
 ## Known issues — deferred (from the 2026-05-30 max code review)
 
@@ -160,4 +169,4 @@ verbatim, fix-name firing on empty sessions. See the plan for all 15 findings.
 
 ## Status & next
 
-P0–P4 ✓, redesign ✓, perf ✓, status engine ✓, control surface ✓ (close / fix-name / new-session / notifications). **Next: P5 — package the signed `.app`**: bundle a real `.icns`, set `LSUIElement`, switch to `UserNotifications`, ad-hoc sign (notarization needs an Apple Dev account), launch-at-login, re-point installed hooks at `/Applications`, README demo. Possible follow-ups: interrupt (Esc) button, quick-reply field on needs-reply rows, broadcast commands, the terminal-backend abstraction.
+P0–P4 ✓, redesign ✓, perf ✓, status engine ✓, control surface ✓ (close / fix-name / new-session / notifications). **P5 — packaging: PARTIALLY DONE.** `scripts/package-app.sh` now produces `dist/GhosttyClaudeBar.app` with a real `.icns`, `LSUIElement`, stable bundle id, linker ad-hoc signature, and an `--install` path that copies to `/Applications` + re-points hooks (see "Packaging" above). **Still open in P5:** switch `Notifier` from `osascript` to `UserNotifications` (now that we have a bundle id), launch-at-login, a *sealed/notarized* bundle (needs Apple Dev account), and the README demo. Possible follow-ups: interrupt (Esc) button, quick-reply field on needs-reply rows, broadcast commands, the terminal-backend abstraction.
