@@ -72,11 +72,12 @@ if CommandLine.arguments.contains("--print") {
 
 FontLoader.registerBundledFonts()
 
-// Menu-bar agent app. `.accessory` keeps it out of the Dock and the app
-// switcher even when launched via `swift run` (no bundle / Info.plist needed
-// for dev — the packaged .app sets LSUIElement in Phase 5).
+// Menu-bar app with a *persistent* Dock presence: `.regular` keeps the Dock
+// icon + Cmd-Tab entry visible the whole time it runs, so closing the report
+// window never makes it look quit (the menu-bar item stays either way). It does
+// NOT terminate on last-window-close — see AppDelegate.
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
-app.setActivationPolicy(.accessory)
+app.setActivationPolicy(.regular)
 app.run()

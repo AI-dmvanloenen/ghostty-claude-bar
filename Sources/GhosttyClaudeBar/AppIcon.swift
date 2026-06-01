@@ -55,9 +55,26 @@ enum AppIcon {
         }
     }
 
-    /// The actual artwork, drawn into the current graphics context — shared by the
-    /// live `NSImage` path (`make`) and the bitmap export path (`pngData`).
+    /// Entry point shared by the live `NSImage` path (`make`) and the bitmap
+    /// export path (`pngData`). macOS app icons don't fill the canvas — the
+    /// rounded body sits in ~80% of the grid with a transparent margin, so it
+    /// matches the size of the neighbouring system icons. We inset into that
+    /// body box and draw the artwork (every coordinate is relative to `size`,
+    /// so passing the body size lines everything up automatically).
     private static func draw(size: CGFloat) {
+        let inset = size * 0.0977          // 100/1024, Apple's icon-grid margin
+        let body = size - inset * 2
+        guard let ctx = NSGraphicsContext.current else { return }
+        ctx.saveGraphicsState()
+        let xform = NSAffineTransform()
+        xform.translateX(by: inset, yBy: inset)
+        xform.concat()
+        drawBody(size: body)
+        ctx.restoreGraphicsState()
+    }
+
+    /// The actual artwork, drawn into the current (inset) graphics context.
+    private static func drawBody(size: CGFloat) {
         let rect = NSRect(x: 0, y: 0, width: size, height: size)
         let squircle = NSBezierPath(roundedRect: rect, xRadius: size * 0.225, yRadius: size * 0.225)
 

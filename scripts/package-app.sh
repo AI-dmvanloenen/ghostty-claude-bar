@@ -7,8 +7,8 @@
 # release binary in a real bundle with:
 #   - AppIcon.icns generated from the app's own runtime icon art (single source
 #     of truth — see AppIcon.exportIconset / `--export-iconset`),
-#   - an Info.plist with a stable CFBundleIdentifier + LSUIElement (menu-bar
-#     agent; runtime still flips .accessory<->.regular via WindowActivation),
+#   - an Info.plist with a stable CFBundleIdentifier (NO LSUIElement — the app
+#     keeps a persistent Dock icon via .regular; see WindowActivation),
 #   - an ad-hoc code signature (notarization needs an Apple Dev account; for
 #     local use, right-click -> Open the first time to clear Gatekeeper).
 #
@@ -69,7 +69,6 @@ cat > "$CONTENTS/Info.plist" <<PLIST
     <key>CFBundleShortVersionString</key>  <string>$VERSION</string>
     <key>CFBundleVersion</key>             <string>$VERSION</string>
     <key>LSMinimumSystemVersion</key>      <string>14.0</string>
-    <key>LSUIElement</key>                 <true/>
     <key>NSHighResolutionCapable</key>     <true/>
     <key>NSPrincipalClass</key>            <string>NSApplication</string>
     <key>NSHumanReadableCopyright</key>    <string>MIT licensed.</string>

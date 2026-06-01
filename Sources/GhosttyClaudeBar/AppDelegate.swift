@@ -31,4 +31,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             reportWindow.show()
         }
     }
+
+    // We're a .regular Dock app but driven from the menu bar — closing the
+    // report window must keep the app (and its Dock icon) alive.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    // Clicking the Dock icon with no window open reopens the dashboard.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { reportWindow?.show() }
+        return true
+    }
 }

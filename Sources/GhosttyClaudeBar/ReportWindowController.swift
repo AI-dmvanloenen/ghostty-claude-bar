@@ -50,12 +50,8 @@ final class ReportWindowController: NSObject, NSWindowDelegate {
             window.center()
             self.window = window
         }
-        // Become a regular app while the window is open → Cmd-Tab + Dock work.
+        // Pull the dashboard to the front (the app already lives in the Dock).
         if let window { WindowActivation.present(window) }
         monitor.refreshAsync()
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        WindowActivation.windowWillClose()
     }
 }
