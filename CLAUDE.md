@@ -20,7 +20,7 @@ Requires macOS 14+ and a Swift 6 toolchain (Xcode 16+). SwiftPM, no Xcode projec
 
 ```sh
 swift build            # build
-swift test             # core unit tests (12, all in Tests/GhosttyClaudeBarCoreTests)
+swift test             # core unit tests (14, all in Tests/GhosttyClaudeBarCoreTests)
 swift run ghostty-claude-bar          # run the menu-bar app
 ```
 
@@ -30,6 +30,7 @@ The repo lives at `~/GitHub/ghostty-claude-bar`. The app reads from `~/.claude`.
 - `--print` — dump collected rows to stdout (no GUI). Best way to verify the data/matching layer fast.
 - `--fonts` — list the registered bundled font families.
 - `--open-report` — launch and immediately open the report window (handy for eyeballing UI).
+- `--test-notify` — fire one sample notification through the real path, then exit. Caveat: running the bundle's binary *directly by path* lacks a bundle identity → it falls back to osascript (generic Script Editor icon). The UN path needs a LaunchServices launch; the reliable test is `kill -USR1 <pid>` against the **running** app, which posts a UN notification from its genuine bundle context (see gotchas).
 - `--stop-hook` / `--notify-hook` — Claude Code hook entry points (read stdin, write a verdict sidecar, exit). Wired into `~/.claude/settings.json`.
 - `--install-hooks` / `--uninstall-hooks` — register/remove the hooks in settings.json.
 - `GCB_DEBUG=1` env → logs each refresh via NSLog.
@@ -72,8 +73,8 @@ SwiftPM, two targets:
 ### App file map (`Sources/GhosttyClaudeBar/`)
 | File | Role |
 |---|---|
-| `main.swift` | entry: handles hook/util flags, registers fonts, sets `.accessory`, runs. |
-| `AppDelegate.swift` | wires monitor + status item + window controllers; sets app icon. |
+| `main.swift` | entry: handles hook/util flags (incl. `--test-notify`), registers fonts, sets `.regular`, runs. |
+| `AppDelegate.swift` | wires monitor + status item + window controllers; sets app icon; requests notification auth; installs a `SIGUSR1` handler that debug-fires a test notification from the running app. |
 | `SessionMonitor.swift` | `ObservableObject` single source of truth. Owns FSEvents + timer, coalesces refreshes, fires notifications on transitions, drives JudgeService. |
 | `StatusItemController.swift` | `NSStatusItem` + menu (fresh-on-open, cache-rendered). Also owns `StatusBadgeView` — the Dropbox-style red count badge (see UI notes). |
 | `IconRenderer.swift` | menu-bar glyph + (legacy) dot images; `NSColor(hex:)`. |
@@ -86,9 +87,9 @@ SwiftPM, two targets:
 | `Judge.swift` / `JudgeService.swift` | classify finished turns DONE/WAITING/ACTIVE; refine sidecars. |
 | `NameSuggester.swift` | Haiku title for the fix-name action. |
 | `HookRunner.swift` / `HookInstaller.swift` | hook entry points + safe settings.json install. |
-| `Notifier.swift` | macOS notifications via osascript (dev). |
+| `Notifier.swift` | macOS notifications: `UserNotifications` (branded icon + tap-to-focus via a delegate) when bundled, enriched `osascript` fallback for the bare dev binary. |
 | `SessionLauncher.swift` | folder picker → `GhosttyClient.newSession`. |
-| `WindowActivation.swift` | flips `.regular`↔`.accessory` so an open window is Cmd-Tab-able. |
+| `WindowActivation.swift` | brings a window to the front (app is always `.regular` now; no more `.accessory` flipping). |
 | `FontLoader.swift` / `AppIcon.swift` | register bundled fonts; draw the runtime Dock/Cmd-Tab icon. |
 | `Resources/Fonts/` | bundled OFL fonts (Martian Mono, IBM Plex Mono) + OFL licenses. |
 
@@ -131,9 +132,15 @@ Event-driven, near-zero idle cost:
 ## Dev-binary vs bundle gotchas
 
 - **`Bundle.module`** works when running the built binary from `.build/.../debug/` (SwiftPM copies the resource bundle next to it). Fonts load fine in dev.
-- **`UNUserNotificationCenter` needs a bundle identifier** (would crash a bare binary) → `Notifier` uses `osascript display notification` for now. Switch to `UserNotifications` once packaged (P5).
+- **Notifications use `UserNotifications` when bundled, `osascript` otherwise** (`Notifier`, commit `3ac8561`). `Notifier.canUseUN` gates on `Bundle.main.bundleIdentifier != nil`. Two hard-won facts: **(1) `Bundle.main.bundleIdentifier` is only set on a LaunchServices launch** (`open` / double-click / installed `.app`). Running the bundle's Mach-O *directly by path* (e.g. `dist/.../GhosttyClaudeBar --test-notify`) leaves it nil → osascript fallback fires with the generic Script Editor icon + "Notification" placeholder. That's a TEST artifact, not the real app — to fire a genuine UN notification, `kill -USR1 <pid>` the running app. **(2) The `requestAuthorization` completion MUST be `@Sendable`** — `Notifier` is `@MainActor`, so an un-annotated closure inherits main-actor isolation and Swift 6's executor assertion `SIGTRAP`s when UN calls it back on its background XPC queue (this cost a crash — fixed in `3ac8561`).
 - **App icon**: a bare `swift run` binary has no `.icns` → macOS shows a generic "EXEC" placeholder. Two mitigations: (a) in dev, `AppIcon` draws one at runtime and sets `NSApp.applicationIconImage` at launch — but that only repaints the live Dock/Cmd-Tab icon *after* launch, so on-disk surfaces (Finder, first launch frame) still show EXEC; (b) the **packaged `.app`** carries a real `AppIcon.icns` in its `Info.plist`, so LaunchServices itself has the icon and EXEC never appears. See "Packaging" below.
-- **Cmd-Tab**: `.accessory` apps are excluded. `WindowActivation` flips to `.regular` while a window is open (Dock icon + Cmd-Tab) and back when it closes.
+- **Dock presence**: the app is now `.regular` for its whole run (persistent Dock icon + Cmd-Tab; commit `7aa9f34`). It used to be `.accessory`/`LSUIElement` and flip to `.regular` only while a window was open — but closing the window then made it look quit. Trade-off introduced by this: as a foreground `.regular` **ad-hoc-signed** app, Sequoia throws a one-time TCC cascade (Photos / Apple Music / network-volume) the app never actually needs. Denying all is safe; see "Code signing & TCC".
+
+## Code signing & TCC
+
+- **The app needs ZERO of the TCC permissions Sequoia prompts for** (Photos, Apple Music / Media Library, network volumes). Verified: no `Photos`/`MediaPlayer`/`iTunesLibrary` linked (`otool -L`), no PhotoKit/MediaPlayer/`NSAppleScript`-to-media code, no session `cwd` on a network/media volume. The prompts are macOS being aggressive toward an untrusted foreground app, NOT a real access — denying every one breaks nothing.
+- **Why they keep re-asking**: the bundle is **ad-hoc-signed**, so its code hash changes every build. TCC keys its remembered allow/deny on the signing identity, so each rebuild looks like a new app and the deny is forgotten. **Fix without paying**: sign with a *stable* cert — a free self-signed "Code Signing" cert from Keychain Access (no Apple account), or a free Apple ID "Apple Development" cert — then the deny sticks across rebuilds. A **paid** Apple Developer Program ($99/yr) is only needed for a **Developer ID** cert + **notarization** (clean launch on *other* people's Macs) and the App Store.
+- **To codesign the bundle (not just the Mach-O)** you must first move the SwiftPM font bundle out of the `.app` root into `Contents/Resources` and rework `Bundle.module` resolution — `codesign` rejects "unsealed contents present in the bundle root" (see Packaging).
 
 ## Packaging (`scripts/package-app.sh`)
 
@@ -142,7 +149,7 @@ Wraps the SwiftPM binary into `dist/GhosttyClaudeBar.app` (gitignored). `--insta
 - **The `.icns` is generated from the app's own runtime icon art** — `AppIcon.exportIconset(to:)` (invoked by the `--export-iconset <dir>` flag) renders every size `iconutil` needs into a `.iconset`, then the script runs `iconutil -c icns`. No separate art file to drift; the icon is defined once in `AppIcon.draw(size:)`. `pngData(pixels:)` draws into a fixed-size `NSBitmapImageRep` (not `lockFocus`, which would render at the display's backing scale) for deterministic pixel sizes.
 - **The SwiftPM resource bundle (`GhosttyClaudeBar_GhosttyClaudeBar.bundle`, the fonts) must sit at the `.app` ROOT, not `Contents/Resources`** — the generated `Bundle.module` accessor resolves it via `Bundle.main.bundleURL` (= the `.app` dir itself). Verified: `--fonts` lists both families from the packaged binary.
 - **The outer `.app` is NOT `codesign`-sealed** — that root-level resource bundle is exactly what codesign rejects as "unsealed contents present in the bundle root". The Apple-Silicon linker already ad-hoc-signs the Mach-O at build time (preserved by the copy), which is enough to run and carries a code identity. A sealed/notarized bundle needs an Apple Dev account (still P5-future). Locally built ⇒ no quarantine flag ⇒ launches on double-click without a Gatekeeper prompt.
-- `Info.plist` sets `LSUIElement` (menu-bar agent), a stable `CFBundleIdentifier` (`io.github.ai-dmvanloenen.ghostty-claude-bar` — needed later for `UserNotifications`/TCC), `CFBundleIconFile=AppIcon`, min system 14.0. `setActivationPolicy(.accessory)` at runtime + `WindowActivation` still drive the Dock-icon-when-window-open behavior on top of `LSUIElement`.
+- `Info.plist` sets a stable `CFBundleIdentifier` (`io.github.ai-dmvanloenen.ghostty-claude-bar` — drives the `UserNotifications`/TCC identity), `CFBundleIconFile=AppIcon`, min system 14.0. **`LSUIElement` was removed** (commit `7aa9f34`): the app is a persistent `.regular` Dock app via `setActivationPolicy(.regular)` at launch, which the menu-bar-agent flag contradicted.
 
 ## Known issues — deferred (from the 2026-05-30 max code review)
 
@@ -169,4 +176,11 @@ verbatim, fix-name firing on empty sessions. See the plan for all 15 findings.
 
 ## Status & next
 
-P0–P4 ✓, redesign ✓, perf ✓, status engine ✓, control surface ✓ (close / fix-name / new-session / notifications). **P5 — packaging: PARTIALLY DONE.** `scripts/package-app.sh` now produces `dist/GhosttyClaudeBar.app` with a real `.icns`, `LSUIElement`, stable bundle id, linker ad-hoc signature, and an `--install` path that copies to `/Applications` + re-points hooks (see "Packaging" above). **Still open in P5:** switch `Notifier` from `osascript` to `UserNotifications` (now that we have a bundle id), launch-at-login, a *sealed/notarized* bundle (needs Apple Dev account), and the README demo. Possible follow-ups: interrupt (Esc) button, quick-reply field on needs-reply rows, broadcast commands, the terminal-backend abstraction.
+P0–P4 ✓, redesign ✓, perf ✓, status engine ✓, control surface ✓ (close / fix-name / new-session / notifications). **P5 — packaging: PARTIALLY DONE.** `scripts/package-app.sh` produces `dist/GhosttyClaudeBar.app` (real `.icns`, stable bundle id, ad-hoc Mach-O signature, `--install` → `/Applications` + re-point hooks). **Notifications now use `UserNotifications`** — branded icon, `project · state · last-message` content, tap-to-focus, osascript fallback for dev (commit `3ac8561`). The app also became a persistent `.regular` Dock app (commit `7aa9f34`).
+
+**Next actions (open — start here):**
+1. **Verify notifications actually display.** Code is in and the crash is fixed, but the rich banner was *never visually confirmed* — the TCC cascade interrupted and notifications can't be verified headlessly. Grant System Settings → Notifications → Ghostty Claude Bar (Banners/Alerts), then `kill -USR1 $(pgrep -f GhosttyClaudeBar.app)` and eyeball the banner (icon + `ghostty-claude-bar` / `Needs your reply · 2m` / body). Also confirm tapping a *real* (non-test) notification focuses the Ghostty window.
+2. **Stop the TCC prompt nags** by signing with a stable cert (free self-signed via Keychain Access, or a free Apple ID dev cert) so the "Don't Allow" sticks across rebuilds — see "Code signing & TCC". The app needs none of those permissions; this is purely to stop the re-prompting.
+3. **Still open from before:** launch-at-login, a *sealed/notarized* bundle (needs a paid Apple Dev account), the README demo, the deferred code-review **P0 #2** (`ClaudeCLI.exec` timeout / stderr drain) and the P1 notification-correctness items. Possible follow-ups: interrupt (Esc) button, quick-reply field on needs-reply rows, broadcast commands, terminal-backend abstraction.
+
+**Uncommitted at session end:** the `SIGUSR1` debug handler in `AppDelegate.swift` is committed alongside this CLAUDE.md update. The `.regular` rework and the `UserNotifications` switch are committed (`7aa9f34`, `3ac8561`) on branch `docs/code-review-2026-05-30` — not yet pushed/PR'd.

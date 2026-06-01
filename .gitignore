@@ -15,3 +15,7 @@ xcuserdata/
 # Build artifacts
 *.app
 dist/
+
+# Claude Code (personal, per-machine — never commit)
+.claude/settings.local.json
+.claude/next-action.md
