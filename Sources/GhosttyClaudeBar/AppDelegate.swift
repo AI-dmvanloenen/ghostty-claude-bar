@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppIcon.install() // real Dock / Cmd-Tab icon (no bundled .icns in dev)
+        Notifier.requestAuthorizationIfAvailable() // packaged .app only; no-op in dev
 
         let monitor = SessionMonitor(interval: AppSettings.refreshInterval)
         let reportWindow = ReportWindowController(monitor: monitor)

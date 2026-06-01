@@ -50,6 +50,30 @@ if let i = CommandLine.arguments.firstIndex(of: "--export-iconset") {
     exit(0)
 }
 
+// Debug: fire one sample notification through the real Notifier path (UN when
+// packaged, osascript in dev), then exit. Notifications can't be verified
+// headlessly otherwise — run the packaged .app's binary to see the branded,
+// clickable version (grant permission on first launch). A short runloop keeps
+// the process alive long enough for UNUserNotificationCenter to deliver.
+if CommandLine.arguments.contains("--test-notify") {
+    MainActor.assumeIsolated {
+        Notifier.requestAuthorizationIfAvailable()
+        let row = TabRow(
+            id: "test", title: "ghostty-claude-bar",
+            cwd: "~/GitHub/ghostty-claude-bar", ageText: "2m",
+            state: .needsReply, reason: "waiting on you",
+            terminalID: nil,
+            lastMessage: "Want me to update CLAUDE.md once you confirm this fires?"
+        )
+        // Small delay so a first-run permission grant can resolve before we post.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            MainActor.assumeIsolated { Notifier.post(.needsReply, row: row) }
+        }
+    }
+    RunLoop.main.run(until: Date().addingTimeInterval(4))
+    exit(0)
+}
+
 // Debug path: print the collected rows and exit (no GUI). Handy for verifying
 // the data layer against the real ~/.claude without launching the menu bar.
 if CommandLine.arguments.contains("--print") {

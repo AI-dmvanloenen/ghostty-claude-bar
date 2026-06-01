@@ -98,9 +98,9 @@ final class SessionMonitor: ObservableObject {
             for r in rows {
                 guard let prev = prevStates[r.id], prev != r.state else { continue }
                 if r.state == .needsReply {
-                    Notifier.post(title: "Needs reply", subtitle: r.title)
+                    Notifier.post(.needsReply, row: r)
                 } else if r.state == .safeToClose, prev == .working || prev == .needsReply {
-                    Notifier.post(title: "Done", subtitle: r.title)
+                    Notifier.post(.done, row: r)
                 }
             }
         }
