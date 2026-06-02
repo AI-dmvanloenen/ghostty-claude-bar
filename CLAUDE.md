@@ -1,6 +1,6 @@
 # ghostty-claude-bar — context & engineering memory
 
-For whoever (Claude or Douwe) next develops this. Captures **why** the code is
+For whoever next develops this (human or AI). Captures **why** the code is
 the way it is, the dead-ends already explored, and the rules that must not
 regress. `README.md` is the user-facing pitch; this is the engineering memory.
 
@@ -12,7 +12,7 @@ working / needs-reply / idle / safe-to-close — and lets you act on them
 (focus, close, rename, launch new) without leaving the dashboard.
 
 - Repo: https://github.com/AI-dmvanloenen/ghostty-claude-bar (public, MIT), under the `AI-dmvanloenen` GitHub account.
-- It is a **ground-up Swift rewrite** of an earlier Python + SwiftBar Claude Code skill that lives at `~/.claude/skills/tabs` (its `CLAUDE.md` has the original Python-era hard-won facts — some now outdated, see below). That skill stays untouched.
+- It is a **ground-up Swift rewrite** of an earlier Python + SwiftBar Claude Code skill (whose own notes carry the original Python-era hard-won facts — some now outdated, see below).
 
 ## Dev workflow
 
@@ -20,11 +20,11 @@ Requires macOS 14+ and a Swift 6 toolchain (Xcode 16+). SwiftPM, no Xcode projec
 
 ```sh
 swift build            # build
-swift test             # core unit tests (14, all in Tests/GhosttyClaudeBarCoreTests)
+swift test             # core unit tests (23, all in Tests/GhosttyClaudeBarCoreTests)
 swift run ghostty-claude-bar          # run the menu-bar app
 ```
 
-The repo lives at `~/GitHub/ghostty-claude-bar`. The app reads from `~/.claude`.
+The app reads from `~/.claude` (Claude Code's data directory).
 
 **Debug / utility flags on the binary** (run `$(swift build --show-bin-path)/ghostty-claude-bar <flag>`):
 - `--print` — dump collected rows to stdout (no GUI). Best way to verify the data/matching layer fast.
@@ -42,8 +42,12 @@ nohup "$(swift build --show-bin-path)/ghostty-claude-bar" --open-report >/tmp/gc
 ```
 
 **Cannot be verified headlessly** (no terminal-content reads): whether injected
-`/close` / `/rename` actually land, and whether notifications display. Test by
-running the app and watching.
+`/close` / `/rename` / **quick-reply** text actually lands, whether **force-close**
+(`closeTerminal`) shuts the right surface, whether **launch-at-login** registers
+(packaged `.app` only), and whether notifications (incl. the banner Reply field)
+display. Build + unit tests + a smoke launch are clean; these last-mile bits need
+running the app and watching. The notification *dedupe* logic IS unit-tested
+(`NotificationPlanner` tests) even though display isn't.
 
 ## Architecture
 
@@ -58,15 +62,16 @@ SwiftPM, two targets:
 | `Session.swift` | `Session` (parsed `~/.claude/sessions/<pid>.json`) + `GhosttyTab`. |
 | `Paths.swift` | `~/.claude` locations; `encodeCwd` (maps `/ _ space & .` → `-` — the `.` is ESSENTIAL or dotted cwds break); `collapseHome`/`expandHome`. |
 | `SessionStore.swift` | Loads live (PID-filtered) sessions; skips `IgnoredPIDs`; **skips `kind:"bg"`** (daemon background jobs — see below); sweeps orphan `.state` sidecars. `parse(pid:json:)` is the testable per-file seam. |
-| `Shell.swift` | Tiny process runner with a polling **timeout watchdog** (so a hung osascript/claude can't freeze refreshes). |
-| `GhosttyClient.swift` | All Ghostty AppleScript: `tabs()` (enumerate, with one-frame keep-last-good anti-flicker), `focus`, `sendText` (input text + `send key "enter"`), `newSession` (surface configuration). |
+| `Shell.swift` | Tiny process runner with a polling **timeout watchdog** (so a hung osascript/claude can't freeze refreshes). **`public`** so the app's `ClaudeCLI` reuses it; takes `env:` + an `onLaunch:(pid)` hook; **drains stderr to `/dev/null`** (an undrained Pipe deadlocks a chatty `claude -p` past ~64 KB). |
+| `GhosttyClient.swift` | All Ghostty AppleScript: `tabs()` (enumerate, with one-frame keep-last-good anti-flicker), `focus`, `sendText` (input text + `send key "enter"`), `closeTerminal` (hard `close` of the surface — the no-wrap-up force-close), `newSession` (surface configuration). |
 | `TextAnalysis.swift` | title keyword extraction, message flattening, glyph stripping. |
 | `Transcript.swift` | single-pass scan of a `.jsonl` → fingerprint + last-assistant text + usage. |
 | `TranscriptCache.swift` | mtime+size keyed cache so only changed transcripts are re-scanned. |
 | `Usage.swift` | token/cost accounting (cost currently NOT displayed — see UI notes). |
-| `Recommender.swift` | session → `SessionState` + reason + verdict sidecar read. **busy always wins.** |
+| `Recommender.swift` | session → `SessionState` + reason + verdict sidecar read. **busy always wins.** `Verdict`/`HookVerdict` now also carry `verdictTS` + `awaitingJudge` (sidecar ts + the needsJudge flag) — fed to `TabRow` so the notifier can dedupe (see `NotificationPlanner`). |
 | `Matcher.swift` | IDF-weighted window↔session matching + leftover/elimination pairing. |
 | `Collector.swift` | orchestrates everything → `[TabRow]`. **Session-centric.** |
+| `NotificationPlanner.swift` | pure, unit-tested notify-on-transition dedupe: skips the baseline, **holds a ping while `awaitingJudge`** (no retracted heuristic alarm), and dedupes needs-reply on `verdictTS` (no busy-flicker spam). `SessionMonitor` just posts what it returns. |
 | `VerdictStore.swift` | read/write `<sid>.state` sidecars `{state, ts, needsJudge, lastMessage}`. |
 | `IgnoredPIDs.swift` | PIDs to hide (the judge's transient `claude -p`). |
 
@@ -75,19 +80,20 @@ SwiftPM, two targets:
 |---|---|
 | `main.swift` | entry: handles hook/util flags (incl. `--test-notify`), registers fonts, sets `.regular`, runs. |
 | `AppDelegate.swift` | wires monitor + status item + window controllers; sets app icon; requests notification auth; installs a `SIGUSR1` handler that debug-fires a test notification from the running app. |
-| `SessionMonitor.swift` | `ObservableObject` single source of truth. Owns FSEvents + timer, coalesces refreshes, fires notifications on transitions, drives JudgeService. |
+| `SessionMonitor.swift` | `ObservableObject` single source of truth. Owns FSEvents + timer, coalesces refreshes, drives JudgeService. Notification firing is delegated to `NotificationPlanner` (Core) — it just posts the plan. |
 | `StatusItemController.swift` | `NSStatusItem` + menu (fresh-on-open, cache-rendered). Also owns `StatusBadgeView` — the Dropbox-style red count badge (see UI notes). |
 | `IconRenderer.swift` | menu-bar glyph + (legacy) dot images; `NSColor(hex:)`. |
-| `ReportView.swift` | the SwiftUI report window (header, status strip, rows, actions, motion). |
-| `ReportWindowController.swift` / `SettingsWindowController.swift` | host SwiftUI in dark `NSWindow`s; wire the action closures. |
-| `SettingsView.swift` / `AppSettings.swift` | refresh-cadence setting (UserDefaults). |
+| `ReportView.swift` | the SwiftUI report window (header, status strip, rows, actions, motion). Row actions: **quick-reply popover** on needs-reply rows (a small `↩` button in the action area → popover with an auto-focused field; types into the window + Enter, then closes), graceful **/close** (green check), **force-close** (red ✕ → `closeTerminal`), fix-name (sparkles). Focus is the whole-info-area tap — the dead decorative focus icon was removed. Reply was an always-on inline bar that ate a full row per needs-reply session; it's now a popover so rows stay compact (and living in its own popover window, it can't conflict with the row's click-to-focus — the old "keep the bar outside the tap-gesture" hack is gone). The reply `↩` is always visible (discoverable); the other action icons are hover-gated. **Status-dot vertical alignment gotcha:** the dot is top-aligned in the row HStack + a manual `.padding(.top, prominent ? 8 : 7)` nudge to sit level with the title's first line. Do NOT center-align that HStack to "fix" it — it also holds the flexible full-height `AccentEdge`, and a center-aligned stack computes a row height *shorter than its content*, overflowing the last-message text down into the next element (clipped text / collision). Top-align keeps row height = details height. The question/last-message is given more lines + a louder color on needs-reply rows. |
+| `ReportWindowController.swift` / `SettingsWindowController.swift` | host SwiftUI in dark `NSWindow`s; wire the action closures (focus / close / **force-close** / new / fix-name / **reply**). |
+| `SettingsView.swift` / `AppSettings.swift` | refresh-cadence + **launch-at-login** toggle (UserDefaults / `LoginItem`). |
+| `LoginItem.swift` | launch-at-login via `SMAppService.mainApp` (macOS 13+). Reads real state from `.status`; no-op in the dev binary (no bundle id → toggle disabled in Settings). |
 | `FSEventsWatcher.swift` | FSEvents on `~/.claude/sessions/`, debounced. |
 | `Theme.swift` / `StateStyle.swift` / `AmbientBackground.swift` / `StatusDot.swift` | design system: tokens, per-state styling, glow+grain background, pulsing dot. |
-| `ClaudeCLI.swift` | shared headless `claude -p --model haiku` runner (recursion guard + PID-ignore). |
+| `ClaudeCLI.swift` | shared headless `claude -p --model haiku` runner (recursion guard + PID-ignore). Now routes through the public `Shell.run` (25 s watchdog + drained stderr) instead of its own bare `Process` — so a hung/chatty `claude -p` is killed at the deadline instead of blocking the judge forever. |
 | `Judge.swift` / `JudgeService.swift` | classify finished turns DONE/WAITING/ACTIVE; refine sidecars. |
 | `NameSuggester.swift` | Haiku title for the fix-name action. |
 | `HookRunner.swift` / `HookInstaller.swift` | hook entry points + safe settings.json install. |
-| `Notifier.swift` | macOS notifications: `UserNotifications` (branded icon + tap-to-focus via a delegate) when bundled, enriched `osascript` fallback for the bare dev binary. |
+| `Notifier.swift` | macOS notifications: `UserNotifications` (branded icon + tap-to-focus via a delegate) when bundled, enriched `osascript` fallback for the bare dev binary. Needs-reply banners carry an **inline "Reply" text action** (category `GCB_NEEDS_REPLY`) — typed text is injected into that window via `sendText`; only attached when the match is confident (`terminalID` + `!isGuessed`). |
 | `SessionLauncher.swift` | folder picker → `GhosttyClient.newSession`. |
 | `WindowActivation.swift` | brings a window to the front (app is always `.regular` now; no more `.accessory` flipping). |
 | `FontLoader.swift` / `AppIcon.swift` | register bundled fonts; draw the runtime Dock/Cmd-Tab icon. |
@@ -100,7 +106,7 @@ The original Python skill's notes are **partly outdated**. Current truth:
 - Window/tab **indices are unstable** (reorder on focus). Always act by the stable terminal **`id` (UUID)**.
 - Ghostty **DOES expose** (newer versions): `input text`, `send key`, `send mouse …`, `new window`/`new tab`/`split` (with a `surface configuration`), `focus`, `close`, `perform action`. The old "no injection possible" note is wrong.
 - **Claude Code submits on a real Enter KEY, not a CR char.** `input text "x" & return` types but does NOT submit — you must follow with `send key "enter" to theTerm`. (`GhosttyClient.sendText(submit:)` does this.)
-- `surface configuration` (record-type) has `initial working directory`, `command`, `initial input`, `wait after command`, `environment variables`. `newSession` opens a window directly in a cwd via this (no `cd` detour). Douwe's environment auto-starts `claude` in new windows, so `newSession` only sets the cwd — injecting `claude` would double it.
+- `surface configuration` (record-type) has `initial working directory`, `command`, `initial input`, `wait after command`, `environment variables`. `newSession` opens a window directly in a cwd via this (no `cd` detour). A shell configured to auto-start `claude` in new windows means `newSession` should only set the cwd — injecting `claude` would double it.
 
 ## Key design decisions (don't relitigate without reason)
 
@@ -120,6 +126,10 @@ Event-driven, near-zero idle cost:
 3. **Notification hook** (`--notify-hook`) → writes `WAITING` (blocked on you).
 4. The running app's `JudgeService` sees `needsJudge` → calls Haiku (`ClaudeCLI`) off-main → rewrites the sidecar with the model verdict → UI upgrades.
 5. **Recursion guard:** the app sets `GCB_JUDGE=1` on its `claude` call; `--stop-hook` no-ops when it sees that. The transient `claude -p` session PID is registered in `IgnoredPIDs` so it doesn't ghost the UI.
+
+**Why green was rare, and the 2026-06-02 rebalance (working tree).** Symptom: `safeToClose` (green) almost never appeared — across all live sidecars there were **0 `DONE` verdicts**. Two causes: the judge's old prompt counted any *offer* of next steps as `WAITING`, and a `WAITING` verdict then locked the row yellow for a full 24h. Fix — all preserving the safety rule that **a genuine pending question is NEVER marked safe-to-close**:
+- `Judge.swift` prompt now separates a *blocking* question/decision/credential request (`WAITING`) from an *optional* "want me to…?" offer on a finished turn (`DONE`).
+- `Recommender` decays an offer-only `WAITING` to `safeToClose` after `quietHours` (= **2.0**, the tunable knob) with no pending question; a trailing `?` / blocking hint keeps it `needsReply` at any age. `looksDone` recognises completion beyond a trailing `"done."` (leading "Done —/!", "ready to merge", ✅, …); `"want me to"`/`"let me know"` were dropped from `questionHints` (optional offers aren't blocking — the trailing-`?` check still gates real questions). Unit-tested: `waitingDecaysToSafe`, `questionNeverDecays`.
 
 **Hooks are installed live** in `~/.claude/settings.json` (pointing at the `.build` debug binary), and the **legacy `tabs-on-stop.py` Stop hook was removed** (it wrote the same sidecar → would race). Backup: `~/.claude/settings.json.bak-gcb-*`. Re-run `--install-hooks` after packaging to repoint at `/Applications`.
 
@@ -164,23 +174,50 @@ rejected** — address before P5 / public release.
    shipped: `TabRow.isGuessed` flags round-3 binds (threaded
    `Matcher.pairLeftovers` → `Collector`); `ReportView` keeps **Focus** for
    guessed rows but hides **close + fix-name** (unit-tested, `eliminationGuessed`).
-   Still open: **P0 #2** below.
-2. **`ClaudeCLI.exec` has no timeout and never drains stderr** → the judge /
-   name-suggester task can hang forever on a stuck/chatty `claude -p` (and pins
-   its PID in `IgnoredPIDs`). **Fix:** make `Shell` public + add `env:`, route
-   `ClaudeCLI.exec` and `Notifier.post` through its watchdog.
+2. ✅ **FIXED — `ClaudeCLI` hang / stderr deadlock (P0 #2).** `Shell` is now
+   `public` with `env:` + `onLaunch:`, and **drains stderr to `/dev/null`**;
+   `ClaudeCLI` routes through it with a 25 s watchdog. A stuck/chatty `claude -p`
+   is killed at the deadline instead of pinning the judge + its `IgnoredPIDs` entry.
 
-P1 (notification correctness): completed-turn double-fire (heuristic WAITING →
-Haiku DONE), needsReply re-fire on busy flicker, NameSuggester renaming a refusal
-verbatim, fix-name firing on empty sessions. See the plan for all 15 findings.
+P1 (notification correctness): ✅ **double-fire (heuristic WAITING → Haiku DONE)
+and ✅ re-fire on busy flicker are FIXED** — extracted into the pure, unit-tested
+`NotificationPlanner` (holds the ping while `awaitingJudge`; dedupes needs-reply on
+`verdictTS`).
+
+### 2026-06-02 deep review (`docs/deep-review-2026-06-02.md`, Codex) — all 4 ✅ FIXED
+
+1. ✅ **Packaged hooks: install not idempotent + uninstall missed them.** `HookInstaller`
+   keyed its removal needle on the binary NAME `ghostty-claude-bar`, but the packaged
+   executable is `GhosttyClaudeBar` (case + dashes differ; `String.contains` is
+   case-sensitive) → re-install appended DUPLICATE Stop/Notification hooks (double
+   sidecar writes / notifications) and uninstall couldn't remove them. Now keyed on the
+   stable `--stop-hook` / `--notify-hook` FLAG (matches dev + packaged; a single
+   re-install also dedupes any duplicates the old bug left).
+2. ✅ **`.done` notification swallowed on heuristic-DONE turns.** `NotificationPlanner`
+   held the ping while `awaitingJudge` but still advanced `prevStates` to the held
+   `.safeToClose`, so the settled Haiku DONE was no longer a transition → no ping. Now
+   it HOLDS the last settled state for `awaitingJudge` rows (regression test
+   `plannerHeuristicDoneNotSwallowed` — verified red on the old line, green on the fix).
+3. ✅ **Fix-name renamed empty / bad output verbatim.** The fingerprint is seeded with
+   the cwd, so an empty session cleared the `> 20` guard. `NameSuggester` now strips the
+   cwd seed before the content check, and `isValidTitle` rejects refusals / prose /
+   command-like / over-long output before it's typed as `/rename` (degrades to no-op).
+4. ✅ **AppleScript escaping brittle on newlines.** Centralized
+   `GhosttyClient.escapeForAppleScript` (escapes `\`/`"` AND flattens newlines, which
+   can't live in an AScript `"…"` literal) used by `sendText`/`newSession`; the dev
+   `Notifier` osascript path now routes through `Shell.run` (watchdog + drained stderr)
+   and shares that escaper.
 
 ## Status & next
 
-P0–P4 ✓, redesign ✓, perf ✓, status engine ✓, control surface ✓ (close / fix-name / new-session / notifications). **P5 — packaging: PARTIALLY DONE.** `scripts/package-app.sh` produces `dist/GhosttyClaudeBar.app` (real `.icns`, stable bundle id, ad-hoc Mach-O signature, `--install` → `/Applications` + re-point hooks). **Notifications now use `UserNotifications`** — branded icon, `project · state · last-message` content, tap-to-focus, osascript fallback for dev (commit `3ac8561`). The app also became a persistent `.regular` Dock app (commit `7aa9f34`).
+P0–P4 ✓, redesign ✓, perf ✓, status engine ✓, control surface ✓ (focus / **quick-reply** / graceful-close / **force-close** / fix-name / new-session / notifications). **P5 — packaging: PARTIALLY DONE.** `scripts/package-app.sh` produces `dist/GhosttyClaudeBar.app` (real `.icns`, stable bundle id, ad-hoc Mach-O signature, `--install` → `/Applications` + re-point hooks). **Notifications use `UserNotifications`** — branded icon, `project · state · last-message` content, tap-to-focus, **inline Reply text action**, osascript fallback for dev. Persistent `.regular` Dock app.
+
+**Recent work (2026-06-02, on `docs/code-review-2026-05-30`):**
+robustness — `Shell` public + watchdog/stderr-drain, `ClaudeCLI` routed through it (P0 #2); notification correctness — `NotificationPlanner` fixes double-fire + flicker (P1 #3/#4, unit-tested); **launch-at-login** (`LoginItem`/SMAppService + Settings toggle); **force-close** (`GhosttyClient.closeTerminal`, red ✕ button); **quick-reply** (inline row field + banner Reply action, surfaces the question); removed the dead focus icon. README got Requirements + Setup + Sharing sections. Then the **2026-06-02 Codex deep review**: all 4 findings fixed — idempotent flag-keyed hook install/uninstall, the swallowed `.done` notification, fix-name validation/empty-session guard, centralized AppleScript newline-safe escaping. Build clean, 23 tests pass, smoke launch OK.
 
 **Next actions (open — start here):**
-1. **Verify notifications actually display.** Code is in and the crash is fixed, but the rich banner was *never visually confirmed* — the TCC cascade interrupted and notifications can't be verified headlessly. Grant System Settings → Notifications → Ghostty Claude Bar (Banners/Alerts), then `kill -USR1 $(pgrep -f GhosttyClaudeBar.app)` and eyeball the banner (icon + `ghostty-claude-bar` / `Needs your reply · 2m` / body). Also confirm tapping a *real* (non-test) notification focuses the Ghostty window.
-2. **Stop the TCC prompt nags** by signing with a stable cert (free self-signed via Keychain Access, or a free Apple ID dev cert) so the "Don't Allow" sticks across rebuilds — see "Code signing & TCC". The app needs none of those permissions; this is purely to stop the re-prompting.
-3. **Still open from before:** launch-at-login, a *sealed/notarized* bundle (needs a paid Apple Dev account), the README demo, the deferred code-review **P0 #2** (`ClaudeCLI.exec` timeout / stderr drain) and the P1 notification-correctness items. Possible follow-ups: interrupt (Esc) button, quick-reply field on needs-reply rows, broadcast commands, terminal-backend abstraction.
+1. **Eyeball the last-mile UI** (can't be verified headlessly): grant System Settings → Notifications → Ghostty Claude Bar, then `kill -USR1 $(pgrep -f GhosttyClaudeBar.app)` and check the banner shows the **Reply** field; on a real needs-reply row, click the `↩` button → type in the reply popover → confirm it lands + submits; click the red ✕ → confirm it closes the right surface; toggle launch-at-login in the packaged app.
+2. **Stop the TCC prompt nags** by signing with a stable cert (free self-signed via Keychain Access, or a free Apple ID dev cert) so "Don't Allow" sticks across rebuilds — see "Code signing & TCC".
+3. **Still open:** a *sealed/notarized* bundle (paid Apple Dev account), README demo GIF, Sparkle auto-update + Homebrew cask. (The 2026-05-30 + 2026-06-02 review findings are all fixed.) Possible follow-ups: interrupt (Esc) button, broadcast commands, global "jump to next waiting" hotkey, terminal-backend abstraction.
 
-**Uncommitted at session end:** the `SIGUSR1` debug handler in `AppDelegate.swift` is committed alongside this CLAUDE.md update. The `.regular` rework and the `UserNotifications` switch are committed (`7aa9f34`, `3ac8561`) on branch `docs/code-review-2026-05-30` — not yet pushed/PR'd.
+**Getting it shareable:** `main` is ~8 commits behind `docs/code-review-2026-05-30` and the branch is unpushed — the working app (packaging script, notifications, these features) lives only on the branch. To share the repo link usefully, commit + push the branch and merge PR #1 to `main`. Until then `scripts/package-app.sh` doesn't even exist on `main`.
