@@ -9,8 +9,10 @@ struct ReportView: View {
     @ObservedObject var monitor: SessionMonitor
     var onFocus: (String) -> Void
     var onClose: (String) -> Void
+    var onForceClose: (String) -> Void
     var onNewSession: () -> Void
     var onFixName: (TabRow) -> Void
+    var onReply: (String, String) -> Void
 
     private var dominant: Color {
         StateStyle.dominantColor(for: monitor.rows.map(\.state))
@@ -43,7 +45,8 @@ struct ReportView: View {
                         VStack(alignment: .leading, spacing: 7) {
                             SectionHeaderView(state: group.state, count: group.rows.count)
                             ForEach(group.rows) { row in
-                                SessionRowView(row: row, onFocus: onFocus, onClose: onClose, onFixName: onFixName)
+                                SessionRowView(row: row, onFocus: onFocus, onClose: onClose,
+                                               onForceClose: onForceClose, onFixName: onFixName, onReply: onReply)
                                     .transition(.asymmetric(
                                         insertion: .opacity.combined(with: .move(edge: .top)),
                                         removal: .opacity))
@@ -216,20 +219,37 @@ private struct SessionRowView: View {
     let row: TabRow
     var onFocus: (String) -> Void
     var onClose: (String) -> Void
+    var onForceClose: (String) -> Void
     var onFixName: (TabRow) -> Void
+    var onReply: (String, String) -> Void
 
     @State private var hovering = false
+    @State private var replyText = ""
+    @State private var showReply = false
+    @FocusState private var replyFocused: Bool
 
     private var style: StateStyle { StateStyle.of(row.state) }
     private var prominent: Bool { row.state == .working }
+    /// Confident, actionable window match — required for the destructive / reply
+    /// actions (a guessed match could hit the wrong session).
+    private var confident: Bool { row.terminalID != nil && !row.isGuessed }
+    private var canReply: Bool { row.state == .needsReply && confident }
 
     var body: some View {
+        // Tapping the info area focuses the window. The reply action lives in a
+        // popover (off this gesture), so opening it doesn't yank focus to Ghostty.
         HStack(alignment: .top, spacing: 13) {
             AccentEdge(color: style.color, live: style.isLive)
-            StatusDot(style: style, size: 9).padding(.top, 2)
+            // Nudged down so the dot sits level with the title's first line
+            // (top-aligned + manual offset keeps the row height = details height,
+            // which a center-aligned HStack broke against the flexible AccentEdge).
+            StatusDot(style: style, size: 9).padding(.top, prominent ? 8 : 7)
             details
             actions
         }
+        .contentShape(Rectangle())
+        .onTapGesture { if let id = row.terminalID { onFocus(id) } }
+        .help(focusHelp)
         .padding(.leading, 0)
         .padding(.trailing, 14)
         .padding(.vertical, prominent ? 12 : 10)
@@ -237,10 +257,14 @@ private struct SessionRowView: View {
         .overlay(rowBorder)
         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         .shadow(color: .black.opacity(hovering ? 0.35 : 0), radius: hovering ? 10 : 0, y: hovering ? 4 : 0)
-        .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .onTapGesture { if let id = row.terminalID { onFocus(id) } }
-        .help(row.terminalID != nil ? "Click to focus this Ghostty window" : "No matching window to focus")
+    }
+
+    private var focusHelp: String {
+        guard row.terminalID != nil else { return "No matching window to focus" }
+        return row.isGuessed
+            ? "Focus (window match uncertain — close/reply disabled)"
+            : "Click to focus this Ghostty window"
     }
 
     private var details: some View {
@@ -253,23 +277,89 @@ private struct SessionRowView: View {
                     .foregroundStyle(style.color)
                     .lineLimit(1)
             }
+            // The actual question / next step. Given more room on needs-reply rows
+            // (this is the thing you have to act on) and a louder color there.
             if let last = row.lastMessage, !last.isEmpty {
                 Text(last)
-                    .font(Theme.text(11.5))
-                    .foregroundStyle(Theme.textTertiary)
-                    .lineLimit(prominent ? 2 : 1)
+                    .font(Theme.text(row.state == .needsReply ? 12.5 : 11.5))
+                    .foregroundStyle(row.state == .needsReply ? Theme.textSecondary : Theme.textTertiary)
+                    .lineLimit(row.state == .needsReply ? 3 : (prominent ? 2 : 1))
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 1)
             }
         }
         .padding(.vertical, 2)
     }
 
+    /// Reply popover: type → it's typed into that Ghostty window + Enter, so you can
+    /// answer a waiting session without switching to it. Lives in a popover off a
+    /// small button so it doesn't claim a permanent row of vertical space.
+    private var replyPopover: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("Reply to \(row.title)")
+                .font(Theme.mono(11, .semibold))
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(1)
+            HStack(spacing: 8) {
+                Image(systemName: "arrowshape.turn.up.left.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(style.color.opacity(0.8))
+                TextField("Type your reply…", text: $replyText)
+                    .textFieldStyle(.plain)
+                    .font(Theme.mono(12))
+                    .foregroundStyle(Theme.textPrimary)
+                    .focused($replyFocused)
+                    .onSubmit(send)
+                    .frame(width: 260)
+                Button(action: send) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 17))
+                        .foregroundStyle(replyDisabled ? Theme.textTertiary.opacity(0.5) : style.color)
+                }
+                .buttonStyle(.plain)
+                .disabled(replyDisabled)
+                .help("Send reply to this session")
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.cardRaised))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(replyFocused ? style.color.opacity(0.5) : Theme.hairline, lineWidth: 1))
+        }
+        .padding(14)
+        .frame(width: 340)
+        .background(Theme.card)
+        .onAppear { DispatchQueue.main.async { replyFocused = true } }
+    }
+
+    private var replyDisabled: Bool {
+        replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func send() {
+        let text = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let id = row.terminalID else { return }
+        onReply(id, text)
+        replyText = ""
+        replyFocused = false
+        showReply = false
+    }
+
     private var titleRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        // Center alignment so the folder badge (and age pill) sit on the title's
+        // vertical midline — baseline alignment drops the small pill below the
+        // big title's baseline.
+        HStack(alignment: .center, spacing: 8) {
             Text(row.title)
                 .font(Theme.mono(prominent ? 14.5 : 13.5, .semibold))
                 .foregroundStyle(prominent ? Theme.textPrimary : Theme.textPrimary.opacity(0.92))
                 .lineLimit(1)
+                .layoutPriority(1)
+            // Folder badge, right after the window name — color-coded per folder
+            // so you can scan the list and spot the one you're after at a glance.
+            if let folder = folderName {
+                FolderBadge(folder: folder)
+            }
             Spacer(minLength: 8)
             if let age = row.ageText {
                 Text(age)
@@ -281,12 +371,28 @@ private struct SessionRowView: View {
         }
     }
 
+    /// Leaf folder name for the badge (last path component of the cwd).
+    private var folderName: String? {
+        guard let cwd = row.cwd, !cwd.isEmpty else { return nil }
+        let leaf = (cwd as NSString).lastPathComponent
+        return leaf.isEmpty ? nil : leaf
+    }
+
+    /// Parent path for the dim meta line — the badge carries the leaf, so the
+    /// meta line shows only the parent (e.g. `~/GitHub`). Together they
+    /// reconstruct the full path without showing the folder name twice.
+    private var parentPath: String? {
+        guard let cwd = row.cwd, !cwd.isEmpty else { return nil }
+        let parent = (cwd as NSString).deletingLastPathComponent
+        return (parent.isEmpty || parent == folderName) ? nil : parent
+    }
+
     @ViewBuilder private var metaRow: some View {
         HStack(spacing: 8) {
-            if let cwd = row.cwd, !cwd.isEmpty {
+            if let parent = parentPath {
                 HStack(spacing: 4) {
                     Image(systemName: "folder").font(.system(size: 10))
-                    Text(cwd).font(Theme.mono(11.5))
+                    Text(parent).font(Theme.mono(11.5))
                 }
                 .foregroundStyle(Theme.textSecondary)
                 .lineLimit(1)
@@ -303,34 +409,49 @@ private struct SessionRowView: View {
 
     @ViewBuilder private var actions: some View {
         HStack(spacing: 11) {
-            // Destructive actions (/close, /rename) only for a CONFIDENT, matched,
-            // non-working session. `isGuessed` matches (Matcher elimination round)
-            // could target the wrong window, so they're disabled there — Focus,
-            // which is harmless, stays available.
-            if hovering, let id = row.terminalID, row.state != .working, !row.isGuessed {
-                Button { onFixName(row) } label: {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Color(hex: 0x9B8CFF))
+            // Reply — the primary action on a needs-reply row. Always visible (so
+            // it's discoverable) and opens a popover, keeping the row compact.
+            if canReply {
+                Button { showReply = true } label: {
+                    Image(systemName: "arrowshape.turn.up.left.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(style.color)
                 }
                 .buttonStyle(.plain)
-                .help("Fix name — let Claude pick a title that fits and /rename to it")
-
-                Button { onClose(id) } label: {
-                    Image(systemName: "stop.circle.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Color(hex: 0x5FD08A))
-                }
-                .buttonStyle(.plain)
-                .help("Run /close in this session (wrap up + close the tab)")
+                .help("Reply to this session")
+                .popover(isPresented: $showReply, arrowEdge: .bottom) { replyPopover }
             }
-            if row.terminalID != nil {
-                Image(systemName: "arrow.up.forward.app.fill")
-                    .font(.system(size: 13))
-                    .foregroundStyle(hovering ? style.color : Theme.textTertiary.opacity(0.5))
-                    .help(row.isGuessed
-                          ? "Focus (window match uncertain — close/rename disabled)"
-                          : "Click to focus this Ghostty window")
+            // Only for a CONFIDENT, matched window — a guessed match (Matcher
+            // elimination round) could target the wrong session. Focus (the row
+            // tap) stays available regardless; these don't.
+            if hovering, let id = row.terminalID, !row.isGuessed {
+                // Fix-name + graceful /close make sense once a turn has settled.
+                if row.state != .working {
+                    Button { onFixName(row) } label: {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color(hex: 0x9B8CFF))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Fix name — let Claude pick a title that fits and /rename to it")
+
+                    Button { onClose(id) } label: {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Color(hex: 0x5FD08A))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Wrap up & close — run /close in this session")
+                }
+                // Force-close: kill this Ghostty surface now, no wrap-up. Available
+                // in any state (incl. a runaway working session).
+                Button { onForceClose(id) } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Color(hex: 0xE5484D))
+                }
+                .buttonStyle(.plain)
+                .help("Close this Ghostty window now (no wrap-up)")
             }
         }
         .padding(.top, 2)
@@ -344,6 +465,32 @@ private struct SessionRowView: View {
     private var rowBorder: some View {
         RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
             .strokeBorder(hovering ? style.color.opacity(0.4) : Theme.hairline, lineWidth: 1)
+    }
+}
+
+/// A compact, color-coded folder pill placed after the window name. The color is
+/// a stable function of the folder name (`Theme.folderColor`), so the same folder
+/// always wears the same hue — making it easy to scan the list by color and find
+/// the session you want.
+private struct FolderBadge: View {
+    let folder: String
+
+    var body: some View {
+        let c = Theme.folderColor(for: folder)
+        HStack(spacing: 4) {
+            Image(systemName: "folder.fill")
+                .font(.system(size: 8.5))
+            Text(folder)
+                .font(Theme.mono(10.5, .semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(c)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2.5)
+        .background(Capsule().fill(c.opacity(0.16)))
+        .overlay(Capsule().strokeBorder(c.opacity(0.4), lineWidth: 1))
+        .fixedSize()
+        .help("Folder: \(folder)")
     }
 }
 
