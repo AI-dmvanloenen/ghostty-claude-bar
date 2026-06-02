@@ -64,7 +64,6 @@ public enum Collector {
         let lastText = scan?.lastAssistantText
         let verdict = Recommender.recommend(session: session, lastText: lastText, now: now)
         let ageH = session.ageHours(now: now)
-        let usage = scan?.usage ?? Usage.Summary(tokens: 0, cost: nil, unknown: false)
 
         let title: String
         if let tab {
@@ -89,10 +88,6 @@ public enum Collector {
             pid: session.pid,
             sessionId: session.sessionId,
             status: session.status,
-            tokens: usage.tokens,
-            tokensText: usage.tokens > 0 ? Usage.fmtTokens(usage.tokens) : nil,
-            costText: usage.tokens > 0 ? Usage.fmtCost(usage) : nil,
-            costUSD: usage.cost,
             lastMessage: (preview?.isEmpty ?? true) ? nil : preview,
             verdictTS: verdict.verdictTS,
             awaitingJudge: verdict.awaitingJudge

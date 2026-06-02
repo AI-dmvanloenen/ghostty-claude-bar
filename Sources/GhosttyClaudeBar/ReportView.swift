@@ -115,7 +115,7 @@ private struct HeaderView: View {
     }
 }
 
-/// One compact line: per-state counts + aggregate tokens/cost.
+/// One compact line: per-state session counts.
 private struct StatusStrip: View {
     @ObservedObject var monitor: SessionMonitor
 
@@ -132,11 +132,6 @@ private struct StatusStrip: View {
                             .font(Theme.mono(12, .medium))
                             .foregroundStyle(Theme.textSecondary)
                     }
-                }
-                if monitor.totalTokens > 0 {
-                    Rectangle().fill(Theme.hairline).frame(width: 1, height: 12)
-                    Text("↓ \(Usage.fmtTokens(monitor.totalTokens))")
-                        .font(Theme.mono(12)).foregroundStyle(Theme.textTertiary)
                 }
             }
         }
@@ -367,6 +362,11 @@ private struct SessionRowView: View {
                     .foregroundStyle(Theme.textSecondary)
                     .padding(.horizontal, 7).padding(.vertical, 2.5)
                     .background(Capsule().fill(Theme.cardRaised))
+                    // Pinned: at min width the title (and, if needed, the folder
+                    // badge) truncate first — the age pill never compresses or
+                    // clips against the trailing edge.
+                    .fixedSize()
+                    .layoutPriority(1)
             }
         }
     }
@@ -399,10 +399,6 @@ private struct SessionRowView: View {
             }
             if let win = row.windowLabel, win != "—" {
                 Text(win).font(Theme.mono(10.5, .medium)).foregroundStyle(Theme.textTertiary)
-            }
-            if let tokens = row.tokensText {
-                Text("·").foregroundStyle(Theme.textTertiary)
-                Text(tokens).font(Theme.mono(10.5)).foregroundStyle(Theme.textTertiary)
             }
         }
     }
@@ -489,7 +485,9 @@ private struct FolderBadge: View {
         .padding(.vertical, 2.5)
         .background(Capsule().fill(c.opacity(0.16)))
         .overlay(Capsule().strokeBorder(c.opacity(0.4), lineWidth: 1))
-        .fixedSize()
+        // Not fixedSize: under a narrow window the badge ellipsizes (inner Text is
+        // lineLimit 1) rather than forcing its full width and clipping the trailing
+        // age pill. Given room it still renders at full ideal width.
         .help("Folder: \(folder)")
     }
 }

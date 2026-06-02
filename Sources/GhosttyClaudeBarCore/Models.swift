@@ -34,10 +34,6 @@ public struct TabRow: Sendable, Identifiable {
     public let pid: Int?
     public let sessionId: String?
     public let status: String?
-    public let tokens: Int
-    public let tokensText: String?
-    public let costText: String?
-    public let costUSD: Double?
     /// First line of the last assistant message, for a preview.
     public let lastMessage: String?
     /// Epoch-secs timestamp of the hook verdict behind `state` (nil for heuristic
@@ -61,10 +57,6 @@ public struct TabRow: Sendable, Identifiable {
         pid: Int? = nil,
         sessionId: String? = nil,
         status: String? = nil,
-        tokens: Int = 0,
-        tokensText: String? = nil,
-        costText: String? = nil,
-        costUSD: Double? = nil,
         lastMessage: String? = nil,
         verdictTS: Double? = nil,
         awaitingJudge: Bool = false
@@ -81,10 +73,6 @@ public struct TabRow: Sendable, Identifiable {
         self.pid = pid
         self.sessionId = sessionId
         self.status = status
-        self.tokens = tokens
-        self.tokensText = tokensText
-        self.costText = costText
-        self.costUSD = costUSD
         self.lastMessage = lastMessage
         self.verdictTS = verdictTS
         self.awaitingJudge = awaitingJudge

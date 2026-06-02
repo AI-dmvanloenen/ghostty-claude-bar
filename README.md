@@ -84,7 +84,7 @@ xattr -dr com.apple.quarantine /path/to/GhosttyClaudeBar.app   # then double-cli
 - [x] **P1** — Core data layer: parse `~/.claude/sessions`, enumerate Ghostty via AppleScript, match windows ↔ sessions
 - [x] **P2** — Wire real data into the menu; click-to-focus by terminal UUID
 - [x] **P3** — Live refresh (30s timer + FSEvents on `~/.claude/sessions/` + fresh-on-open); model-judged done/waiting verdicts read from Stop-hook sidecars
-- [x] **P4** — Native SwiftUI report window (sessions grouped by state, age, token counts, last-message preview, click-to-focus) + live Settings (refresh cadence)
+- [x] **P4** — Native SwiftUI report window (sessions grouped by state, age, last-message preview, click-to-focus) + live Settings (refresh cadence)
 - [x] **Status engine** — event-driven via Claude Code hooks (Stop + Notification), instant heuristic verdict refined by Haiku (`claude` CLI, no API key), `busy`-override for mid-turn blocks; incremental transcript caching + coalesced refresh for low overhead.
 - [x] **Control surface** — focus / close / rename / launch-new from the report window; persistent `.regular` Dock app; `UserNotifications` banners (branded icon, tap-to-focus) with an `osascript` dev fallback.
 - [~] **P5 — packaging** — `scripts/package-app.sh` builds `dist/GhosttyClaudeBar.app` (real `.icns`, stable bundle id, ad-hoc signature) and `--install`s it. Still open: **stable code signature** (stop the recurring TCC prompts), **notarization** (friction-free launch on others' Macs — needs a paid Apple Developer account), **launch-at-login**, **Sparkle auto-update**, a README demo GIF.
