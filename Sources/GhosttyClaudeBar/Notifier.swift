@@ -16,6 +16,11 @@ import GhosttyClaudeBarCore
 ///   only the icon/clickability differ.
 @MainActor
 enum Notifier {
+    /// Category + action identifiers for the inline "Reply" text field on a
+    /// needs-reply banner (UN routes the typed text back to our delegate).
+    static let replyCategoryID = "GCB_NEEDS_REPLY"
+    static let replyActionID = "GCB_REPLY"
+
     /// Why a notification is firing — drives the headline phrase.
     enum Event {
         case needsReply
@@ -43,6 +48,24 @@ enum Notifier {
         authRequested = true
         let center = UNUserNotificationCenter.current()
         center.delegate = delegate
+
+        // A "Reply" text-input action so you can answer a waiting session straight
+        // from the banner — the typed text is injected into that Ghostty window.
+        let reply = UNTextInputNotificationAction(
+            identifier: replyActionID,
+            title: "Reply",
+            options: [],
+            textInputButtonTitle: "Send",
+            textInputPlaceholder: "Reply to Claude…"
+        )
+        let category = UNNotificationCategory(
+            identifier: replyCategoryID,
+            actions: [reply],
+            intentIdentifiers: [],
+            options: []
+        )
+        center.setNotificationCategories([category])
+
         // The completion fires on UN's background XPC queue. Mark it @Sendable so
         // it carries NO actor isolation — otherwise, because this method is
         // @MainActor, the closure inherits main-actor isolation and Swift 6's
@@ -57,7 +80,11 @@ enum Notifier {
         let body = body(for: row)
 
         if canUseUN {
-            postUN(title: title, subtitle: subtitle, body: body, terminalID: row.terminalID)
+            // Offer the inline Reply field only when it's a waiting session we can
+            // actually inject into (matched, confident window).
+            let replyable = event == .needsReply && row.terminalID != nil && !row.isGuessed
+            postUN(title: title, subtitle: subtitle, body: body,
+                   terminalID: row.terminalID, replyable: replyable)
         } else {
             postOsascript(title: title, subtitle: subtitle, body: body)
         }
@@ -94,13 +121,14 @@ enum Notifier {
 
     // MARK: - UserNotifications backend
 
-    private static func postUN(title: String, subtitle: String, body: String, terminalID: String?) {
+    private static func postUN(title: String, subtitle: String, body: String, terminalID: String?, replyable: Bool) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.subtitle = subtitle
         content.body = body
         content.sound = .default
         if let terminalID { content.userInfo = ["terminalID": terminalID] }
+        if replyable { content.categoryIdentifier = replyCategoryID }
 
         let request = UNNotificationRequest(
             identifier: UUID().uuidString,
@@ -115,16 +143,16 @@ enum Notifier {
     private static func postOsascript(title: String, subtitle: String, body: String) {
         let script = "display notification \"\(esc(body))\" "
             + "with title \"\(esc(title))\" subtitle \"\(esc(subtitle))\""
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", script]
-        process.standardError = Pipe()
-        try? process.run()
+        // Route through Shell.run for the watchdog + drained stderr, and so a
+        // newline in any field can't break the generated AppleScript (esc flattens
+        // them) — the bare Process here previously left stderr undrained and never
+        // reaped the child.
+        Shell.run("/usr/bin/osascript", ["-e", script])
     }
 
+    /// Escape for an AppleScript double-quoted literal (newlines flattened too).
     private static func esc(_ s: String) -> String {
-        s.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
+        GhosttyClient.escapeForAppleScript(s)
     }
 }
 
@@ -142,14 +170,21 @@ private final class NotificationDelegate: NSObject, UNUserNotificationCenterDele
         completionHandler([.banner, .sound])
     }
 
-    /// Tap → focus the Ghostty window for that session. `GhosttyClient.focus` is
-    /// nonisolated and thread-safe, so the framework's callback queue is fine.
+    /// Typed a reply → inject it into that Ghostty window (answer without leaving
+    /// the banner). Plain tap → focus the window. `GhosttyClient` calls are
+    /// nonisolated + thread-safe, so the framework's callback queue is fine.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        if let id = response.notification.request.content.userInfo["terminalID"] as? String {
+        let id = response.notification.request.content.userInfo["terminalID"] as? String
+        if let textResponse = response as? UNTextInputNotificationResponse {
+            let reply = textResponse.userText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let id, !reply.isEmpty {
+                GhosttyClient.sendText(reply, toTerminal: id, submit: true)
+            }
+        } else if let id {
             GhosttyClient.focus(terminalID: id)
         }
         completionHandler()

@@ -40,6 +40,13 @@ public struct TabRow: Sendable, Identifiable {
     public let costUSD: Double?
     /// First line of the last assistant message, for a preview.
     public let lastMessage: String?
+    /// Epoch-secs timestamp of the hook verdict behind `state` (nil for heuristic
+    /// states). The notifier pings on a *new* `verdictTS`, so a busy→needsReply
+    /// flicker (same ts) doesn't re-fire.
+    public let verdictTS: Double?
+    /// True while the Stop-hook heuristic verdict is still awaiting Haiku — the
+    /// notifier waits for it to settle before pinging (no retracted false alarms).
+    public let awaitingJudge: Bool
 
     public init(
         id: String,
@@ -58,7 +65,9 @@ public struct TabRow: Sendable, Identifiable {
         tokensText: String? = nil,
         costText: String? = nil,
         costUSD: Double? = nil,
-        lastMessage: String? = nil
+        lastMessage: String? = nil,
+        verdictTS: Double? = nil,
+        awaitingJudge: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -77,6 +86,8 @@ public struct TabRow: Sendable, Identifiable {
         self.costText = costText
         self.costUSD = costUSD
         self.lastMessage = lastMessage
+        self.verdictTS = verdictTS
+        self.awaitingJudge = awaitingJudge
     }
 
     /// Title as shown in the menu. Age is appended inline for now; Phase 2 will

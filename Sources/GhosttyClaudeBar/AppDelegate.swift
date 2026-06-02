@@ -50,7 +50,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     id: "sigtest", title: "ghostty-claude-bar",
                     cwd: "~/GitHub/ghostty-claude-bar", ageText: "2m",
                     state: .needsReply, reason: "waiting on you",
-                    terminalID: nil,
+                    // Valid-form (but fake) UUID so the banner shows the Reply
+                    // field; a typed reply harmlessly matches no real terminal.
+                    terminalID: "00000000-0000-0000-0000-000000000000",
                     lastMessage: "Test from the running app — does this look rich (icon + this text)?"
                 )
                 Notifier.post(.needsReply, row: row)

@@ -77,8 +77,9 @@ final class SessionMonitor: ObservableObject {
         return rows
     }
 
-    private var prevStates: [String: SessionState] = [:]
-    private var hasBaseline = false
+    /// The pure dedupe/transition logic (unit-tested in Core); we just post what
+    /// it decides.
+    private var planner = NotificationPlanner()
 
     private func apply(_ rows: [TabRow]) {
         notifyTransitions(rows)
@@ -89,23 +90,15 @@ final class SessionMonitor: ObservableObject {
     }
 
     /// Fire a native notification when a session newly needs you, or just
-    /// finished. Skips the first load (baseline) so we don't announce everything
-    /// that was already open.
+    /// finished. The decision (baseline skip, await-judge hold, flicker dedupe)
+    /// lives in `NotificationPlanner`; see its doc for the why.
     private func notifyTransitions(_ rows: [TabRow]) {
-        var next: [String: SessionState] = [:]
-        for r in rows { next[r.id] = r.state }
-        if hasBaseline {
-            for r in rows {
-                guard let prev = prevStates[r.id], prev != r.state else { continue }
-                if r.state == .needsReply {
-                    Notifier.post(.needsReply, row: r)
-                } else if r.state == .safeToClose, prev == .working || prev == .needsReply {
-                    Notifier.post(.done, row: r)
-                }
+        for plan in planner.plan(rows) {
+            switch plan.event {
+            case .needsReply: Notifier.post(.needsReply, row: plan.row)
+            case .done:       Notifier.post(.done, row: plan.row)
             }
         }
-        prevStates = next
-        hasBaseline = true
     }
 
     /// Rows grouped by state in display order.
