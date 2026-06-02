@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import Combine
 import GhosttyClaudeBarCore
 
@@ -37,7 +38,7 @@ struct ReportView: View {
 
     @ViewBuilder private var content: some View {
         if monitor.rows.isEmpty {
-            EmptyStateView().frame(maxHeight: .infinity)
+            EmptyStateView(state: monitor.dependencyState).frame(maxHeight: .infinity)
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
@@ -119,10 +120,21 @@ private struct HeaderView: View {
 private struct StatusStrip: View {
     @ObservedObject var monitor: SessionMonitor
 
+    /// When there are no rows, say *why* — a missing dependency reads differently
+    /// from a genuinely idle "no live sessions".
+    private var emptyLabel: String {
+        switch monitor.dependencyState {
+        case .noGhostty:    return "Ghostty not installed"
+        case .noClaudeCode: return "Claude Code not installed"
+        case .neither:      return "not set up"
+        case .ready:        return "no live sessions"
+        }
+    }
+
     var body: some View {
         HStack(spacing: 9) {
             if monitor.rows.isEmpty {
-                Text("no live sessions").font(Theme.mono(12)).foregroundStyle(Theme.textTertiary)
+                Text(emptyLabel).font(Theme.mono(12)).foregroundStyle(Theme.textTertiary)
             } else {
                 ForEach(monitor.grouped(), id: \.state) { group in
                     let style = StateStyle.of(group.state)
@@ -527,21 +539,104 @@ private struct AccentEdge: View {
 
 // MARK: - Empty state
 
+/// Shown when there are no rows. Branches on which dependency (if any) is missing
+/// so a fresh machine gets an actionable message + install link, instead of the
+/// same blank "no sessions" copy that a genuinely idle machine sees.
 private struct EmptyStateView: View {
+    let state: DependencyState
+
     var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: "macwindow.on.rectangle")
+            Image(systemName: icon)
                 .font(.system(size: 42, weight: .ultraLight))
                 .foregroundStyle(Theme.textTertiary)
-            Text("No live Claude sessions")
+            Text(title)
                 .font(Theme.display(13, .semibold))
                 .foregroundStyle(Theme.textSecondary)
-            Text("Start Claude Code in a Ghostty window\nand it'll show up here.")
+            Text(subtitle)
                 .font(Theme.text(11))
                 .foregroundStyle(Theme.textTertiary)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if !links.isEmpty {
+                HStack(spacing: 10) {
+                    ForEach(links, id: \.label) { link in
+                        InstallLinkButton(label: link.label, url: link.url)
+                    }
+                }
+                .padding(.top, 4)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(40)
+    }
+
+    private var icon: String {
+        switch state {
+        case .ready:        return "macwindow.on.rectangle"
+        case .noGhostty:    return "terminal"
+        case .noClaudeCode: return "sparkles"
+        case .neither:      return "arrow.down.circle"
+        }
+    }
+
+    private var title: String {
+        switch state {
+        case .ready:        return "No live Claude sessions"
+        case .noGhostty:    return "Ghostty isn't installed"
+        case .noClaudeCode: return "Claude Code isn't installed"
+        case .neither:      return "Set up Claude Code and Ghostty"
+        }
+    }
+
+    private var subtitle: String {
+        switch state {
+        case .ready:
+            return "Start Claude Code in a Ghostty window\nand it'll show up here."
+        case .noGhostty:
+            return "This app shows your live Claude Code sessions\nrunning in Ghostty. Install Ghostty, then\nreopen this window."
+        case .noClaudeCode:
+            return "Once you've run Claude Code at least once,\nyour sessions will appear here."
+        case .neither:
+            return "This app shows your live Claude Code sessions\nrunning in the Ghostty terminal.\nInstall both to get started."
+        }
+    }
+
+    private var links: [(label: String, url: URL)] {
+        let ghostty = (label: "Install Ghostty", url: URL(string: "https://ghostty.org/download")!)
+        let claude  = (label: "Get Claude Code", url: URL(string: "https://docs.claude.com/en/docs/claude-code/setup")!)
+        switch state {
+        case .ready:        return []
+        case .noGhostty:    return [ghostty]
+        case .noClaudeCode: return [claude]
+        case .neither:      return [ghostty, claude]
+        }
+    }
+}
+
+/// A small pill that opens an install/setup page in the default browser. Matches
+/// the header buttons' card+hairline idiom.
+private struct InstallLinkButton: View {
+    let label: String
+    let url: URL
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            NSWorkspace.shared.open(url)
+        } label: {
+            HStack(spacing: 5) {
+                Text(label)
+                Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold))
+            }
+            .font(Theme.text(11, .medium))
+            .foregroundStyle(hovering ? Theme.textPrimary : Theme.textSecondary)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(hovering ? Theme.cardRaised : Theme.card))
+            .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }

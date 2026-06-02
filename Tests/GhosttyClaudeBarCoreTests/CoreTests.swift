@@ -9,6 +9,18 @@ func demoRowsCoverAllStates() {
     #expect(states == Set(SessionState.allCases))
 }
 
+@Test("dependency state: both present is ready")
+func dependencyBothReady() {
+    #expect(Dependencies.state(claudeInstalled: true, ghosttyInstalled: true) == .ready)
+}
+
+@Test("dependency state: each missing-dependency combination is distinct")
+func dependencyMissingVariants() {
+    #expect(Dependencies.state(claudeInstalled: true,  ghosttyInstalled: false) == .noGhostty)
+    #expect(Dependencies.state(claudeInstalled: false, ghosttyInstalled: true)  == .noClaudeCode)
+    #expect(Dependencies.state(claudeInstalled: false, ghosttyInstalled: false) == .neither)
+}
+
 @Test("menuTitle appends age when present")
 func menuTitleIncludesAge() {
     let row = TabRow(id: "x", title: "Do a thing", ageText: "2h", state: .idle)
