@@ -30,22 +30,40 @@ public enum SessionStore {
             else { continue }
             let path = "\(Paths.sessionsDir)/\(file)"
             guard let data = fm.contents(atPath: path),
-                  let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                  let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let session = parse(pid: pid, json: d)
             else { continue }
 
-            sessions.append(Session(
-                pid: pid,
-                sessionId: d["sessionId"] as? String ?? "",
-                cwd: d["cwd"] as? String ?? "",
-                status: d["status"] as? String,
-                startedAt: asDouble(d["startedAt"]),
-                updatedAt: asDouble(d["updatedAt"])
-            ))
+            sessions.append(session)
         }
         sessions.sort { $0.startedAt < $1.startedAt }
 
         sweepOrphanVerdicts(liveSessionIds: Set(sessions.map(\.sessionId)))
         return sessions
+    }
+
+    /// Build a `Session` from one parsed `<pid>.json` payload, or `nil` if it
+    /// should never appear as a tab row.
+    ///
+    /// `kind:"bg"` sessions are the daemon's background workers and forked
+    /// background jobs (`claude daemon run` / `--bg-spare` / `--fork-session`).
+    /// They write a `<pid>.json` like any session and their PID is alive, but
+    /// they are NOT Ghostty tabs — leaving them in produced phantom rows (they
+    /// matched no window and fell back to the cwd basename, e.g. "AdvanceInsight").
+    /// `interactive` and `shell` are real tabs and kept; a missing `kind`
+    /// (older sessions) is kept too.
+    static func parse(pid: Int, json d: [String: Any]) -> Session? {
+        let kind = d["kind"] as? String
+        if kind == "bg" { return nil }
+        return Session(
+            pid: pid,
+            sessionId: d["sessionId"] as? String ?? "",
+            cwd: d["cwd"] as? String ?? "",
+            status: d["status"] as? String,
+            startedAt: asDouble(d["startedAt"]),
+            updatedAt: asDouble(d["updatedAt"]),
+            kind: kind
+        )
     }
 
     /// Remove Stop-hook verdict sidecars (`<sessionId>.state`) whose session is gone.

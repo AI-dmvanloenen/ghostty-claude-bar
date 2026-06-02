@@ -33,4 +33,15 @@ enum Theme {
     // Geometry
     static let cardRadius: CGFloat = 12
     static let rowSpacing: CGFloat = 7
+
+    /// A stable, pleasant accent derived from a folder name — the SAME folder
+    /// always maps to the SAME hue, so the colored folder badges can be scanned
+    /// down the list at a glance ("the teal one is moto-gari"). Deterministic
+    /// djb2 hash → hue, with saturation/brightness tuned to read on the dark card.
+    static func folderColor(for name: String) -> Color {
+        var hash: UInt64 = 5381
+        for b in name.utf8 { hash = (hash &* 33) &+ UInt64(b) }
+        let hue = Double(hash % 360) / 360.0
+        return Color(hue: hue, saturation: 0.55, brightness: 0.95)
+    }
 }

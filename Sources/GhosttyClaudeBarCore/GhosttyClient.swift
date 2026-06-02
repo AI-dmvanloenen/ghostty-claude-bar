@@ -90,9 +90,7 @@ public enum GhosttyClient {
     /// as a command. Used to fire `/close` into a session from the dashboard.
     public static func sendText(_ text: String, toTerminal id: String, submit: Bool = true) {
         guard isValidID(id) else { return }
-        let escaped = text
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
+        let escaped = escapeForAppleScript(text)
         // Claude Code submits on the Enter KEY, not a carriage-return character,
         // so we type the text then send a real `enter` key event.
         let submitLine = submit
@@ -109,13 +107,29 @@ public enum GhosttyClient {
         Shell.run("/usr/bin/osascript", ["-e", script])
     }
 
+    /// Hard-close a session's Ghostty surface directly — the final step of a
+    /// `/close` without the wrap-up. Ghostty's `close` command targets a terminal
+    /// (verified in the sdef: `terminal` responds-to `close`), so this shuts the
+    /// one surface for this session, not the whole window if it has other tabs.
+    /// Destructive: it ends the process in that surface, so callers gate it on a
+    /// confident (non-guessed) window match.
+    public static func closeTerminal(_ id: String) {
+        guard isValidID(id) else { return }
+        let script = """
+        tell application "Ghostty"
+          try
+            close (first terminal whose id is "\(id)")
+          end try
+        end tell
+        """
+        Shell.run("/usr/bin/osascript", ["-e", script])
+    }
+
     /// Open a new Ghostty window directly in `directory`. We only set the working
     /// directory — the user's shell/Ghostty config launches `claude` itself (it
     /// auto-starts in new windows), so injecting `claude` would double it up.
     public static func newSession(directory: String) {
-        let dir = directory
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
+        let dir = escapeForAppleScript(directory)
         let script = """
         tell application "Ghostty"
           activate
@@ -131,5 +145,18 @@ public enum GhosttyClient {
     private static func isValidID(_ id: String) -> Bool {
         let allowed = CharacterSet(charactersIn: "0123456789abcdefABCDEF-")
         return (8...64).contains(id.count) && id.unicodeScalars.allSatisfy(allowed.contains)
+    }
+
+    /// Escape a string for safe interpolation into an AppleScript double-quoted
+    /// literal. Besides backslash + quote, newlines are flattened to spaces: a raw
+    /// newline can't appear inside an AppleScript `"…"` literal, so a
+    /// newline-bearing path / reply / title would otherwise break the generated
+    /// script and silently no-op inside the `try`.
+    public static func escapeForAppleScript(_ s: String) -> String {
+        s.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
     }
 }

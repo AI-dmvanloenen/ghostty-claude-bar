@@ -8,10 +8,13 @@ enum Judge {
         guard let msg = lastMessage, !msg.isEmpty else { return "ACTIVE" }
 
         let prompt = """
-        Classify the assistant's final message in a coding session. Reply with EXACTLY one word, nothing else.
-        WAITING — it asks the user anything, requests a decision/permission/input, or offers options for the user to pick. A question addressed to the user means WAITING.
-        DONE — the task is finished with nothing left for the user to do.
-        ACTIVE — it is narrating in-progress work it will continue on its own, no user input needed.
+        Classify the assistant's FINAL message in a coding session. Reply with EXACTLY one word, nothing else.
+
+        WAITING — the assistant is BLOCKED on the user: it asks a direct question it needs answered, or requests a decision/permission/credential/choice before it can continue. Pick WAITING only when the user MUST act for work to move forward.
+        DONE — the task is complete; a result was delivered and nothing is required from the user. An OPTIONAL, take-it-or-leave-it offer of more help ("let me know if you want…", "I can also…", "want me to do X next?") is STILL done — an optional offer is not a blocking question.
+        ACTIVE — the assistant is narrating in-progress work it will continue on its own, no user input needed.
+
+        When the message both reports completion AND offers an optional next step, choose DONE.
 
         Message:
         \(String(msg.prefix(4000)))

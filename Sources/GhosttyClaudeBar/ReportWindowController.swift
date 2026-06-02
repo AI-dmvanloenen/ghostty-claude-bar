@@ -16,6 +16,7 @@ final class ReportWindowController: NSObject, NSWindowDelegate {
 
     func show() {
         if window == nil {
+            let monitor = self.monitor
             let view = ReportView(
                 monitor: monitor,
                 onFocus: { uuid in Task.detached { GhosttyClient.focus(terminalID: uuid) } },
@@ -25,6 +26,15 @@ final class ReportWindowController: NSObject, NSWindowDelegate {
                         GhosttyClient.sendText("/close", toTerminal: uuid)
                     }
                 },
+                onForceClose: { uuid in
+                    // Hard close, no wrap-up — then refresh so the row drops once
+                    // the session's process exits.
+                    Task.detached {
+                        GhosttyClient.closeTerminal(uuid)
+                        try? await Task.sleep(nanoseconds: 400_000_000)
+                        await monitor.refreshAsync()
+                    }
+                },
                 onNewSession: { SessionLauncher.promptAndLaunch() },
                 onFixName: { row in
                     guard let uuid = row.terminalID, let sid = row.sessionId,
@@ -32,6 +42,15 @@ final class ReportWindowController: NSObject, NSWindowDelegate {
                     Task.detached {
                         guard let title = NameSuggester.suggest(sessionId: sid, displayCwd: cwd) else { return }
                         GhosttyClient.sendText("/rename \(title)", toTerminal: uuid)
+                    }
+                },
+                onReply: { uuid, text in
+                    // Type the reply into that window + Enter; refresh so it flips
+                    // to "working" once the turn starts.
+                    Task.detached {
+                        GhosttyClient.sendText(text, toTerminal: uuid, submit: true)
+                        try? await Task.sleep(nanoseconds: 400_000_000)
+                        await monitor.refreshAsync()
                     }
                 }
             )
@@ -50,12 +69,8 @@ final class ReportWindowController: NSObject, NSWindowDelegate {
             window.center()
             self.window = window
         }
-        // Become a regular app while the window is open → Cmd-Tab + Dock work.
+        // Pull the dashboard to the front (the app already lives in the Dock).
         if let window { WindowActivation.present(window) }
         monitor.refreshAsync()
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        WindowActivation.windowWillClose()
     }
 }

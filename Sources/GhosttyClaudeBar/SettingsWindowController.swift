@@ -30,8 +30,4 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
         if let window { WindowActivation.present(window) }
     }
-
-    func windowWillClose(_ notification: Notification) {
-        WindowActivation.windowWillClose()
-    }
 }

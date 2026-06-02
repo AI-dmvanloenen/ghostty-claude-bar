@@ -50,7 +50,7 @@ private struct GrainOverlay: View {
 }
 
 private enum Grain {
-    static let shared: NSImage? = make(size: 220)
+    @MainActor static let shared: NSImage? = make(size: 220)
 
     static func make(size: Int) -> NSImage? {
         let context = CIContext()

@@ -30,14 +30,21 @@ enum HookInstaller {
 
         var hooks = root["hooks"] as? [String: Any] ?? [:]
 
+        // Identify our own hooks by their unique FLAG (`--stop-hook` /
+        // `--notify-hook`), never by the binary name: the dev product is
+        // `ghostty-claude-bar` but the packaged executable is `GhosttyClaudeBar`
+        // (different case, no dashes), so a name-based needle silently missed the
+        // installed app → re-installing appended DUPLICATE hooks (double sidecar
+        // writes / notifications) and uninstall couldn't remove them. The flag is
+        // stable across both. (Legacy `tabs-on-stop.py` removal stays separate.)
         hooks["Stop"] = upsert(
             event: hooks["Stop"] as? [[String: Any]] ?? [],
-            removingCommandsContaining: ["tabs-on-stop.py", "ghostty-claude-bar"],
+            removingCommandsContaining: ["tabs-on-stop.py", "--stop-hook"],
             adding: "\(selfCommand) --stop-hook"
         )
         hooks["Notification"] = upsert(
             event: hooks["Notification"] as? [[String: Any]] ?? [],
-            removingCommandsContaining: ["ghostty-claude-bar"],
+            removingCommandsContaining: ["--notify-hook"],
             adding: "\(selfCommand) --notify-hook"
         )
 
@@ -51,9 +58,11 @@ enum HookInstaller {
         var root = loadSettings()
         backup()
         var hooks = root["hooks"] as? [String: Any] ?? [:]
-        for event in ["Stop", "Notification"] {
+        // Strip by the same per-event flag the install adds, so packaged hooks
+        // (GhosttyClaudeBar) are removed too — not just the dev binary.
+        for (event, needle) in ["Stop": "--stop-hook", "Notification": "--notify-hook"] {
             let groups = hooks[event] as? [[String: Any]] ?? []
-            hooks[event] = stripCommands(from: groups, containing: ["ghostty-claude-bar"])
+            hooks[event] = stripCommands(from: groups, containing: [needle])
         }
         root["hooks"] = hooks
         write(root)

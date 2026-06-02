@@ -9,6 +9,10 @@ public struct Session: Sendable {
     /// Epoch milliseconds, as Claude Code writes them.
     public let startedAt: Double
     public let updatedAt: Double
+    /// Claude Code's session kind: `interactive`, `shell`, or `bg` (daemon
+    /// background worker / forked job). `bg` sessions are not Ghostty tabs and
+    /// are filtered out in `SessionStore`. nil for older sessions without the field.
+    public let kind: String?
     /// Resolved transcript path, filled in by the collector.
     public var jsonlPath: String?
 
@@ -19,6 +23,7 @@ public struct Session: Sendable {
         status: String?,
         startedAt: Double,
         updatedAt: Double,
+        kind: String? = nil,
         jsonlPath: String? = nil
     ) {
         self.pid = pid
@@ -27,6 +32,7 @@ public struct Session: Sendable {
         self.status = status
         self.startedAt = startedAt
         self.updatedAt = updatedAt
+        self.kind = kind
         self.jsonlPath = jsonlPath
     }
 

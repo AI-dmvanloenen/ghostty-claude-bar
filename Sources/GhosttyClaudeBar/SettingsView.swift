@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var monitor: SessionMonitor
     @State private var interval: TimeInterval = AppSettings.refreshInterval
+    @State private var launchAtLogin: Bool = LoginItem.isEnabled
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -35,21 +36,44 @@ struct SettingsView: View {
                 }
 
                 card {
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("START AT LOGIN")
+                                .font(Theme.display(10, .bold)).tracking(1.2)
+                                .foregroundStyle(Theme.textSecondary)
+                            Text(LoginItem.isAvailable
+                                 ? "Open Ghostty Claude Bar automatically when you log in."
+                                 : "Available once installed as an app (build with scripts/package-app.sh).")
+                                .font(Theme.text(11)).foregroundStyle(Theme.textTertiary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 8)
+                        Toggle("", isOn: $launchAtLogin)
+                            .labelsHidden()
+                            .disabled(!LoginItem.isAvailable)
+                            .onChange(of: launchAtLogin) { _, on in
+                                // Reflect back the OS's real state if the toggle failed.
+                                if !LoginItem.setEnabled(on) { launchAtLogin = LoginItem.isEnabled }
+                            }
+                    }
+                }
+
+                card {
                     Text("DONE / WAITING DETECTION")
                         .font(Theme.display(10, .bold)).tracking(1.2)
                         .foregroundStyle(Theme.textSecondary)
-                    Text("Sessions turn green the moment Claude finishes a turn, judged by the Stop hook. Installing and configuring that hook (including the model) comes in a later release.")
+                    Text("Sessions turn green the moment Claude finishes a turn, via the Stop hook, then a quick Haiku check refines done-vs-waiting. Run the app's --install-hooks (or scripts/package-app.sh --install) to wire it up.")
                         .font(Theme.text(11)).foregroundStyle(Theme.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Spacer()
-                Text("ghostty-claude-bar · early development")
+                Text("ghostty-claude-bar")
                     .font(Theme.mono(10)).foregroundStyle(Theme.textTertiary.opacity(0.7))
             }
             .padding(24)
         }
-        .frame(width: 440, height: 380, alignment: .topLeading)
+        .frame(width: 440, height: 480, alignment: .topLeading)
         .preferredColorScheme(.dark)
         .tint(Color(hex: 0x5FD08A))
     }
