@@ -43,10 +43,12 @@ mkdir -p "$MACOS" "$RESOURCES"
 # Binary, renamed to match CFBundleExecutable.
 cp "$BIN/$PRODUCT" "$MACOS/$APP_NAME"
 
-# Resource bundle (fonts). The SwiftPM-generated Bundle.module accessor resolves
-# it via Bundle.main.bundleURL — which for an .app is the .app directory itself —
-# so it MUST live at the .app root, not in Contents/Resources.
-cp -R "$BIN/$RES_BUNDLE" "$APP/$RES_BUNDLE"
+# Resource bundle (fonts). Lives in Contents/Resources so the outer .app can be
+# codesigned — codesign rejects content sitting at the .app ROOT as "unsealed
+# contents present in the bundle root". FontLoader.resourceBundle resolves it
+# from Bundle.main.resourceURL (= Contents/Resources) here, and from next-to-the-
+# binary in the `swift run` dev build.
+cp -R "$BIN/$RES_BUNDLE" "$RESOURCES/$RES_BUNDLE"
 
 echo "▸ Generating icon…"
 ICONSET="$(mktemp -d)/$APP_NAME.iconset"
@@ -76,16 +78,33 @@ cat > "$CONTENTS/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Signing: the Apple-Silicon linker already applies an ad-hoc signature to the
-# binary at build time, which is preserved by the copy above — enough to run and
-# to carry a code identity. We deliberately do NOT `codesign` the outer .app: the
-# SwiftPM resource bundle must live at the .app root for Bundle.module to resolve
-# it, and codesign rejects anything outside Contents/ as "unsealed contents in
-# the bundle root". For a locally-built, non-notarized app that's fine — it has
-# no quarantine flag, so it launches on double-click without a Gatekeeper prompt.
-# (Notarization / a sealed bundle needs an Apple Dev account — that's P5-future.)
-SIG="$(codesign -dvv "$MACOS/$APP_NAME" 2>&1 | grep -m1 Signature= || echo 'Signature=unsigned')"
-echo "✓ Built $APP ($(du -sh "$APP" | cut -f1), $SIG)"
+# Signing. Now that the resource bundle lives in Contents/Resources, the outer
+# .app is a well-formed bundle and we CAN seal it. Signing with a STABLE cert
+# (vs the linker's ad-hoc signature, whose cdhash changes every build) is what
+# makes macOS TCC remember an allow/deny across rebuilds — otherwise each build
+# looks like a brand-new app and the prompts return.
+#
+# Identity: override with GCB_SIGN_ID, else auto-pick the first Apple Development
+# / Developer ID Application cert in the keychain. No cert → fall back to ad-hoc
+# (still runs locally; TCC just won't remember across rebuilds). A free Apple ID
+# "Apple Development" cert is enough for local use; notarization (clean launch on
+# OTHER Macs) additionally needs a paid Developer ID cert + `xcrun notarytool`.
+SIGN_ID="${GCB_SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null \
+    | awk -F'"' '/Apple Development|Developer ID Application/{print $2; exit}' || true)}"
+if [[ -n "$SIGN_ID" ]]; then
+    echo "▸ Signing with: $SIGN_ID"
+    # No --options runtime / --timestamp: those are for notarization (network +
+    # an Apple Dev account). A plain stable-cert signature is all TCC needs to
+    # remember decisions across rebuilds.
+    codesign --force -s "$SIGN_ID" "$APP"
+    codesign --verify --strict --verbose=2 "$APP"
+else
+    echo "▸ No stable signing identity found — leaving the ad-hoc (linker) signature."
+    echo "  (Set GCB_SIGN_ID or add a free 'Apple Development' cert to stop TCC re-prompts.)"
+fi
+SIG="$(codesign -dvv "$APP" 2>&1 | awk -F= '/^Authority=/{print $2; exit}')"
+[[ -z "$SIG" ]] && SIG="ad-hoc"
+echo "✓ Built $APP ($(du -sh "$APP" | cut -f1), signed: $SIG)"
 
 if [[ "${1:-}" == "--install" ]]; then
     DEST="/Applications/$APP_NAME.app"
