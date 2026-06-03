@@ -57,7 +57,10 @@ final class ReportWindowController: NSObject, NSWindowDelegate {
             let hosting = NSHostingController(rootView: view)
             let window = NSWindow(contentViewController: hosting)
             window.title = "Claude Code Sessions"
-            window.setContentSize(NSSize(width: 660, height: 560))
+            // The demo set has six rows across four sections — open taller so the
+            // whole spread fits in a screenshot without a manual resize.
+            let demo = CommandLine.arguments.contains("--demo")
+            window.setContentSize(NSSize(width: demo ? 700 : 660, height: demo ? 880 : 560))
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden            // our header is the title

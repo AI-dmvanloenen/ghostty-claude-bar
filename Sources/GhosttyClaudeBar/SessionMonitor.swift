@@ -23,6 +23,11 @@ final class SessionMonitor: ObservableObject {
     private var watcher: FSEventsWatcher?
     private(set) var interval: TimeInterval
 
+    /// When set (the `--demo` flag), the monitor is frozen on this fixed sample
+    /// set: no FSEvents / timer / judge / notifications and no `~/.claude` reads.
+    /// Used only to render the report window for screenshots.
+    private let demoRows: [TabRow]?
+
     private lazy var judge = JudgeService { [weak self] in self?.refreshAsync() }
 
     // Coalesce bursts: while a collect runs, extra requests set `pending` and one
@@ -30,11 +35,13 @@ final class SessionMonitor: ObservableObject {
     private var refreshing = false
     private var pending = false
 
-    init(interval: TimeInterval) {
+    init(interval: TimeInterval, demoRows: [TabRow]? = nil) {
         self.interval = interval
+        self.demoRows = demoRows
     }
 
     func start() {
+        if let demoRows { applyDemo(demoRows); return }
         refreshAsync()
         installTimer()
         let watcher = FSEventsWatcher(path: Paths.sessionsDir) { [weak self] in
@@ -59,6 +66,7 @@ final class SessionMonitor: ObservableObject {
     /// Collect off-main, apply on main. Coalesced so overlapping requests don't
     /// stack up into redundant collects.
     func refreshAsync() {
+        if let demoRows { applyDemo(demoRows); return }
         if refreshing { pending = true; return }
         refreshing = true
         Task.detached(priority: .utility) {
@@ -77,9 +85,20 @@ final class SessionMonitor: ObservableObject {
     /// Collect synchronously (for the menu's fresh-on-open path). ~100ms.
     @discardableResult
     func refreshSync() -> [TabRow] {
+        if let demoRows { applyDemo(demoRows); return demoRows }
         let rows = Collector.collect()
         apply(rows)
         return rows
+    }
+
+    /// Seed the published rows from the demo set, skipping the entire live path
+    /// (notifications, judge, dependency probe). The refresh button + menu re-open
+    /// route here too, so they re-seed instead of blanking the demo window.
+    private func applyDemo(_ rows: [TabRow]) {
+        self.rows = rows
+        self.dependencyState = .ready
+        self.lastUpdated = Date()
+        onUpdate?(self)
     }
 
     /// The pure dedupe/transition logic (unit-tested in Core); we just post what

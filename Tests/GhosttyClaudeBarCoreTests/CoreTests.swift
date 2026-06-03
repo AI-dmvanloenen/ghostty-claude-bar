@@ -2,11 +2,13 @@ import Testing
 import Foundation
 @testable import GhosttyClaudeBarCore
 
-@Test("demo rows cover every state")
+@Test("demo rows cover every live session state")
 func demoRowsCoverAllStates() {
     let rows = DemoData.demoRows()
     let states = Set(rows.map(\.state))
-    #expect(states == Set(SessionState.allCases))
+    // `.other` is intentionally excluded — the session-centric app never renders
+    // windows with no live session, so the demo screenshot shouldn't either.
+    #expect(states == Set([.working, .needsReply, .idle, .safeToClose]))
 }
 
 @Test("dependency state: both present is ready")

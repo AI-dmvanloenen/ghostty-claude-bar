@@ -2,6 +2,10 @@
 
 A native macOS menu-bar app that **shows you all of your open Claude Code sessions** and tells you, at a glance, **which of your running Claude Code sessions need you right now** across every open [Ghostty](https://ghostty.org) window.
 
+<p align="center">
+  <img src="assets/screenshot.png" alt="ghostty-claude-bar report window: live Claude Code sessions grouped by working / needs-reply / idle / safe-to-close" width="720">
+</p>
+
 As you run more parallel Claude Code agents, the real problem stops being "what am I working on" and becomes "which of these six terminals is *waiting on me*?" This puts that answer in your menu bar:
 
 - 🔴 **Working** — a turn is actively running
@@ -12,6 +16,10 @@ As you run more parallel Claude Code agents, the real problem stops being "what 
 
 Click any row to jump straight to that window. From the report window you can also
 focus, close, rename, or launch sessions without leaving the dashboard.
+
+<p align="center">
+  <img src="assets/menu.png" alt="ghostty-claude-bar menu-bar dropdown: every live session and its state, one click away" width="420">
+</p>
 
 > **Status: working, pre-release.** Built in public, phase by phase. It began life
 > as a Python + SwiftBar Claude Code skill; this is the ground-up native Swift
