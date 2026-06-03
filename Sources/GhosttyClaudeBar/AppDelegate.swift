@@ -13,7 +13,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppIcon.install() // real Dock / Cmd-Tab icon (no bundled .icns in dev)
         Notifier.requestAuthorizationIfAvailable() // packaged .app only; no-op in dev
 
-        let monitor = SessionMonitor(interval: AppSettings.refreshInterval)
+        // `--demo` freezes the monitor on a curated sample set (no live reads) so
+        // the report window can be screenshotted for the README.
+        let demo = CommandLine.arguments.contains("--demo")
+        let monitor = SessionMonitor(
+            interval: AppSettings.refreshInterval,
+            demoRows: demo ? DemoData.demoRows() : nil)
         let reportWindow = ReportWindowController(monitor: monitor)
         let settingsWindow = SettingsWindowController(monitor: monitor)
 
@@ -31,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installDebugSignalHandler()
 
         // Convenience for launching straight into the window (demo / dev).
-        if CommandLine.arguments.contains("--open-report") {
+        if demo || CommandLine.arguments.contains("--open-report") {
             reportWindow.show()
         }
     }
