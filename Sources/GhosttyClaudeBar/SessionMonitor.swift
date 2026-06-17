@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import GhosttyClaudeBarCore
 
@@ -8,6 +9,10 @@ import GhosttyClaudeBarCore
 @MainActor
 final class SessionMonitor: ObservableObject {
     @Published private(set) var rows: [TabRow] = []
+    /// Which external dependencies (Claude Code, Ghostty) are present — drives the
+    /// dependency-aware empty state. Recomputed each refresh, so installing a
+    /// missing dependency mid-session is picked up on the next collect.
+    @Published private(set) var dependencyState: DependencyState = .ready
     @Published private(set) var lastUpdated: Date = .distantPast
 
     /// Called on the main actor after every refresh — used by the status item to
@@ -84,9 +89,18 @@ final class SessionMonitor: ObservableObject {
     private func apply(_ rows: [TabRow]) {
         notifyTransitions(rows)
         self.rows = rows
+        self.dependencyState = Dependencies.state(
+            claudeInstalled: Dependencies.claudeInstalled,
+            ghosttyInstalled: Self.ghosttyInstalled)
         self.lastUpdated = Date()
         onUpdate?(self)
         judge.scan() // refine any freshly-finished turns with Haiku
+    }
+
+    /// Is Ghostty installed? A LaunchServices lookup by bundle id. Only consulted
+    /// to pick the empty-state copy when there are no rows to show.
+    private static var ghosttyInstalled: Bool {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.mitchellh.ghostty") != nil
     }
 
     /// Fire a native notification when a session newly needs you, or just

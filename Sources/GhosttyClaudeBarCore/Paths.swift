@@ -3,8 +3,9 @@ import Foundation
 /// Well-known Claude Code locations under `~/.claude`.
 public enum Paths {
     public static let home = FileManager.default.homeDirectoryForCurrentUser.path
-    public static var sessionsDir: String { home + "/.claude/sessions" }
-    public static var projectsDir: String { home + "/.claude/projects" }
+    public static var claudeDir: String { home + "/.claude" }
+    public static var sessionsDir: String { claudeDir + "/sessions" }
+    public static var projectsDir: String { claudeDir + "/projects" }
 
     /// Claude Code's project-dir encoding maps `/ _ space & .` all to `-`.
     /// The trailing `.` is essential: omitting it breaks any dotted cwd
